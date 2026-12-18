@@ -60,12 +60,18 @@ nothing else to start before a show.
 
 ## Install
 
-macOS:
+macOS, with [Homebrew](https://brew.sh):
+
+    brew install ktamas77/tap/abledump
+    abledump-link
+
+or from a clone:
 
     git clone https://github.com/ktamas77/abledump
     sh abledump/install.sh
 
-The script finds your User Library, wherever you keep it, and links itself into `Remote Scripts`.
+Either way the script finds your User Library, wherever you keep it, and links itself into
+`Remote Scripts`. `brew upgrade` then brings new versions, and a clone is updated with `git pull`.
 On Windows, copy the inner `abledump` folder (the one with `__init__.py`) into
 `Documents\Ableton\User Library\Remote Scripts`.
 
