@@ -114,6 +114,7 @@ def main():
 
     # start: a session line, then a snapshot of the whole set
     assert [e["e"] for e in events()] == ["session", "snapshot"]
+    assert events("session")[0]["version"] == abledump.__version__
     snap = events("snapshot")[0]
     assert snap["scenes"] == ["A", "B"] and [t["id"] for t in snap["tracks"]] == ["t0", "t1", "master"]
     assert snap["tracks"][0]["clips"]["0"]["name"] == "Bass A"

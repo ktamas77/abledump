@@ -118,7 +118,7 @@ Every line has `seq` (a counter), `t` (Unix time), `beat` (song time in beats) a
 
 | `e` | Fields | Meaning |
 |---|---|---|
-| `session` | `live`, `set`, `path`, `config` | First line of a log. |
+| `session` | `version`, `live`, `set`, `path`, `config` | First line of a log. `version` is the abledump version that wrote it. |
 | `snapshot` | `tempo`, `song`, `scenes`, `tracks` | The whole set: at the start, and again when a track is added or removed. Later events refer to the newest one. |
 | `song` | `prop`, `value` | Transport and song settings: `is_playing`, `tempo`, `record_mode` (Arrangement record), `session_record`, `metronome` and more. |
 | `track` | `track`, `name`, `prop`, `value`, `clip` | `fired_slot_index`: a launch was pressed (-2 is the stop button, -1 none). `playing_slot_index`: the clip in that slot started (-2 stopped, -1 Arrangement recording with no Session clip). Also `arm`, `mute`, `solo`, `name`. |
@@ -191,6 +191,7 @@ everything you played into clips. It stays on your machine unless you set `host`
     python3.11 test_abledump.py
 
 runs the script against a fake Live API and a real TCP socket. Live 12 embeds Python 3.11.
+Changes are listed in [CHANGELOG.md](CHANGELOG.md).
 
 ## License
 

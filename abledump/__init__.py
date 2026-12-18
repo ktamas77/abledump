@@ -15,6 +15,8 @@ import time
 import Live
 from ableton.v2.control_surface import ControlSurface
 
+__version__ = "0.2.0"  # also in CHANGELOG.md
+
 HOME = os.path.expanduser("~/abledump")
 DEFAULTS = {
     "host": None,    # IP of the machine that collects the stream. An IP: a name would block Live on DNS.
@@ -141,7 +143,7 @@ class Abledump(ControlSurface):
         self._stamp = time.strftime("%Y%m%d-%H%M%S")
         self._log = Log(log_path(self._stamp, self._set[0]), config["host"], config["port"])
         app = Live.Application.get_application()
-        self.emit("session", started=time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+        self.emit("session", version=__version__, started=time.strftime("%Y-%m-%dT%H:%M:%S%z"),
                   live="%d.%d.%d" % (app.get_major_version(), app.get_minor_version(), app.get_bugfix_version()),
                   set=self._set[0], path=self._set[1], config=config)
         self._try("bind", self._bind_all)
