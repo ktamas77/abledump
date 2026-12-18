@@ -167,7 +167,7 @@ Every line has `seq` (a counter), `t` (Unix time), `beat` (song time in beats) a
 | `select` | `track` or `scene` | The selection moved. |
 | `midi` | `channel`, `note`, `velocity` | A note arrived on the script's input port. Velocity 0 is note-off. |
 | `error` | `where`, `msg` | Something the script could not read. Logging goes on. |
-| `set` | `name`, `path` | The set was saved under a new name. |
+| `set` | `name`, `path` | The set was saved under a new name. A first save gives two lines: the name, then the path. |
 | `end` | | Last line of a log: the set was closed, Live quit, or the script was restarted. |
 
 Tracks are `t0`, `t1`..., returns are `r0`..., and there is `master`. An id is a name, not a
