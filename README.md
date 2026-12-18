@@ -71,7 +71,9 @@ or from a clone:
     sh abledump/install.sh
 
 Either way the script finds your User Library, wherever you keep it, and links itself into
-`Remote Scripts`. `brew upgrade` then brings new versions, and a clone is updated with `git pull`.
+`Remote Scripts`. The link points at Homebrew's `opt` folder or at your clone, not at one version,
+so `brew upgrade` or `git pull` is all an update needs. Restart Live afterwards, to be sure it
+loads the new version.
 On Windows, copy the inner `abledump` folder (the one with `__init__.py`) into
 `Documents\Ableton\User Library\Remote Scripts`.
 
