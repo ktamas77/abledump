@@ -37,8 +37,8 @@ flowchart LR
     P[Push, mouse, any controller] --> L[Ableton Live]
     L -- "Live Object Model listeners" --> A[abledump]
     A --> F[("~/abledump/*.jsonl")]
-    F -- "TCP, replayed on reconnect" --> C[client]
-    F --> R[AI agent rebuilds the arrangement]
+    F -- "TCP, replayed on reconnect" --> C["ablesim, or your own client"]
+    F --> R["ablebuild, or an AI agent, rebuilds the arrangement"]
 ```
 
 The script listens to Live, not to the controller, so it logs an action whatever caused it. It
@@ -131,6 +131,9 @@ and run any TCP listener on that machine:
 
     nc -lk 9100 >> dump.jsonl
 
+[ablesim](https://github.com/ktamas77/ablesim) is such a listener: it draws a Push in the
+browser, lit the way the set is, while you play.
+
 The local file is the buffer. If the client is down or the network drops, nothing is lost: on
 every new connection the script sends the file again from the first line, so a line with
 `"seq":1` starts a fresh, complete copy. The script notices that a client has gone when it next
@@ -187,7 +190,12 @@ follows automation is not logged, because that automation is already in the set.
 
 ## Rebuilding a performance
 
-abledump records; it does not rebuild. The log is shaped so that the rebuilding is mechanical:
+abledump records; it does not rebuild. [ablebuild](https://github.com/ktamas77/ablebuild) does:
+it reads a log and the set you saved afterwards, and writes a new set with the performance in
+Arrangement View. It takes the clips from the set, so **save the set when you are done**, before
+you change anything else.
+
+To read a log with your own code, or to let an agent do it, these are the rules:
 
 1. The first `snapshot` says what each track id is, and each `tracks` event adds the tracks that
    came later. Apply the `params` events of the first seconds to get the set as it was loaded.
@@ -197,8 +205,6 @@ abledump records; it does not rebuild. The log is shaped so that the rebuilding 
 4. `param` events are automation breakpoints for that parameter. A `params` event is a load.
 5. `song` events give tempo changes and when the transport stopped and started. `beat` can jump
    back when playback is restarted, so use `t` to order the parts.
-
-Give an agent the log and the set, and ask for the arrangement.
 
 ## Limits
 
@@ -231,10 +237,12 @@ uploads nothing: to keep logs in a cloud, sync `~/abledump` with the tool you al
 
 ## Related projects
 
-Both are in progress:
+Two programs read what abledump writes:
 
-- [ablebuild](https://github.com/ktamas77/ablebuild)
-- [ablesim](https://github.com/ktamas77/ablesim)
+- [ablebuild](https://github.com/ktamas77/ablebuild) rebuilds a performance in Arrangement View from a log and the saved set:
+  every clip where it played, every control you moved as automation. One Python file.
+- [ablesim](https://github.com/ktamas77/ablesim) is a 3D Push in the browser that plays along with the set, live from the
+  stream or replayed from a log. Its background is transparent, for OBS.
 
 ## Development
 

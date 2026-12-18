@@ -23,11 +23,10 @@ These parts are covered by tests against a fake Live API. They have not yet run 
 
 ## Planned
 
-- [ ] **A reader that rebuilds the performance.** Turn a log into a timeline: which clip played on
-      which track, from which beat to which. That is what the log is for, and it is the only real
-      test that the log is complete. A second step writes the timeline into the Arrangement. The
-      rules are in the README under
-      [Rebuilding a performance](README.md#rebuilding-a-performance).
+- [x] **A reader that rebuilds the performance.** This is [ablebuild](https://github.com/ktamas77/ablebuild), a project of its own.
+      It was made with a real log of 96 minutes and writes the performance into the Arrangement.
+- [ ] **Where a playing clip is when the log begins.** The first snapshot says which clip plays on
+      a track, not how far into its loop it is. ablebuild places such a clip from its start.
 
 ## Not planned
 
@@ -36,7 +35,5 @@ These parts are covered by tests against a fake Live API. They have not yet run 
 
 ## Related projects
 
-Both are in progress:
-
-- [ablebuild](https://github.com/ktamas77/ablebuild)
-- [ablesim](https://github.com/ktamas77/ablesim)
+- [ablebuild](https://github.com/ktamas77/ablebuild) rebuilds a performance in Arrangement View from a log and the saved set.
+- [ablesim](https://github.com/ktamas77/ablesim) is a 3D Push in the browser that plays along with the set.
