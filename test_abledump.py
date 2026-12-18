@@ -3,6 +3,7 @@
 Run with the Python that Live embeds:  python3.11 test_abledump.py
 The fake accepts any listener name, so this checks the logic, not that Live has each property.
 """
+import glob
 import json
 import os
 import socket
@@ -150,8 +151,13 @@ def main():
     assert (added["track"], added["slot"], added["is_recording"]) == ("t1", 0, True)
     assert events("notes")[-1]["notes"] == [[60, 0.0, 0.5, 100, False], [64, 1.0, 0.25, 90, False]]
     assert events("clip")[-1]["is_recording"] is False
+    take.fire("notes")  # a note dump is due, but the clip is deleted first: nothing is left to dump
     drums.clip_slots[0].set("has_clip", False)
-    assert events("clip_removed")[0]["slot"] == 0 and take.count() == 0
+    assert events()[-1]["e"] == "clip_removed" and events("clip_removed")[0]["slot"] == 0 and take.count() == 0
+
+    # the set is saved under a name: logged, since nothing restarts
+    song.name, song.file_path = "demo 2", "/tmp/demo 2.als"
+    assert events("set") == [{**events("set")[0], "name": "demo 2", "path": "/tmp/demo 2.als"}]
 
     # a new scene: the clip grid is logged again and the new slots are watched
     song.scenes.append(Obj(name="C", is_triggered=False))
@@ -193,14 +199,20 @@ def main():
     assert "ZeroDivisionError" in events("error")[0]["msg"]
     assert [e["seq"] for e in events()] == list(range(1, len(events()) + 1))
 
-    # the TCP client gets the whole file; after a reconnect it gets it again from the first line
+    # the TCP client gets the whole file; after a reconnect it gets it again from the first line.
+    # The file is longer than one send, and the client closes its sending side at once, as `nc`
+    # does when it has no terminal: that is not a hang-up.
+    s._log.write({"e": "pad", "pad": "x" * 200000})
+
     def receive(want):
         conn, data, deadline = None, b"", time.time() + 5
         while len(data) < want and time.time() < deadline:
             s.update_display()
             try:
-                conn = conn or server.accept()[0]
-                conn.setblocking(False)
+                if not conn:
+                    conn = server.accept()[0]
+                    conn.setblocking(False)
+                    conn.shutdown(socket.SHUT_WR)
                 data += conn.recv(1 << 20)
             except BlockingIOError:
                 pass
@@ -218,6 +230,9 @@ def main():
     everything = [song, song.view, bass, drums, rack, macro, inner, wet, *song.scenes, *bass.clip_slots]
     assert sum(o.count() for o in everything) == 0
     assert events("end")
+    # the file carries the start time and the name the set had at the end
+    assert os.path.basename(s._log.path).endswith(" demo 2.jsonl") and os.listdir(abledump.HOME).count(
+        os.path.basename(s._log.path)) == 1 and len(glob.glob(os.path.join(abledump.HOME, "*.jsonl"))) == 1
     print("ok: %d events" % len(events()))
 
 

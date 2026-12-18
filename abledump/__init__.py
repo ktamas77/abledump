@@ -2,7 +2,7 @@
 
 It listens to the Live Object Model, so it sees an action whatever caused it
 (Push, mouse, another controller). Every event is appended to
-~/abledump/<start time>.jsonl. With "host" set in ~/abledump/config.json the
+~/abledump/<start time> <set name>.jsonl. With "host" set in ~/abledump/config.json the
 same file is also streamed over TCP: the file is the buffer, and every new
 connection gets it again from the first line.
 """
@@ -64,6 +64,11 @@ def load_config(path):
     return config
 
 
+def log_path(stamp, set_name):
+    """~/abledump/<start time>.jsonl, with the set's name after the time once the set has one."""
+    return os.path.join(HOME, stamp + (" " + set_name.replace("/", "-") if set_name else "") + ".jsonl")
+
+
 class Log:
     """The JSONL file, and the optional TCP stream of that file."""
 
@@ -100,8 +105,10 @@ class Log:
                     self.sock.setsockopt(socket.SOL_SOCKET, socket.SO_NOSIGPIPE, 1)
                 self.sock.connect_ex(self.addr)
             readable, writable, _ = select.select([self.sock], [self.sock], [], 0)
-            if readable and not self.sock.recv(4096):
-                raise OSError("closed by peer")
+            if readable:
+                # Raises if the connection is dead. An empty read is not that: it only says that the
+                # client will send nothing, and `nc` started without a terminal says so at once.
+                self.sock.recv(4096)
             if writable and self.sent < self.size:
                 with open(self.path, "rb") as f:
                     f.seek(self.sent)
@@ -130,23 +137,40 @@ class Abledump(ControlSurface):
         os.makedirs(HOME, exist_ok=True)
         config = load_config(os.path.join(HOME, "config.json"))
         self._params = config["params"]
-        self._log = Log(os.path.join(HOME, time.strftime("%Y%m%d-%H%M%S.jsonl")), config["host"], config["port"])
+        self._set = (get(self._song, "name"), get(self._song, "file_path"))  # both "" until the set is saved
+        self._stamp = time.strftime("%Y%m%d-%H%M%S")
+        self._log = Log(log_path(self._stamp, self._set[0]), config["host"], config["port"])
         app = Live.Application.get_application()
         self.emit("session", started=time.strftime("%Y-%m-%dT%H:%M:%S%z"),
                   live="%d.%d.%d" % (app.get_major_version(), app.get_minor_version(), app.get_bugfix_version()),
-                  set=get(self._song, "name"), path=get(self._song, "file_path"), config=config)
+                  set=self._set[0], path=self._set[1], config=config)
         self._try("bind", self._bind_all)
         self.show_message("abledump: logging to " + self._log.path)
 
     def disconnect(self):
         self._unwatch()
+        self._try("set", self._check_set)
         self.emit("end")
         self._log.close()
+        path = log_path(self._stamp, self._set[0])
+        if path != self._log.path:  # the set got its name, or a new one, while we logged
+            try:
+                os.rename(self._log.path, path)
+                self._log.path = path
+            except OSError:
+                pass
         super().disconnect()
 
     def emit(self, event, **fields):
         self._log.write({"t": round(time.time(), 3), "beat": round(get(self._song, "current_song_time", 0.0), 4),
                          "e": event, **fields})
+
+    def _check_set(self):
+        """Log the set's name when it changes. Polled every tick: saving a set restarts nothing."""
+        named = (get(self._song, "name"), get(self._song, "file_path"))
+        if named != self._set and named[0] is not None:
+            self._set = named
+            self.emit("set", name=named[0], path=named[1])
 
     def _try(self, where, fn, *args):
         """Run fn. A failure becomes an "error" event, so one bad object cannot stop the logging."""
@@ -287,6 +311,7 @@ class Abledump(ControlSurface):
     def _slot_changed(self, tid, i, slot):
         self._unwatch("%s/slots/%d" % (tid, i))
         if not slot.has_clip:
+            self._notes_due.pop((tid, i), None)  # its notes went with it
             return self.emit("clip_removed", track=tid, slot=i)
         self.emit("clip_added", **self._bind_clip(tid, i, slot.clip))
         if get(slot.clip, "is_midi_clip"):
@@ -321,6 +346,7 @@ class Abledump(ControlSurface):
         self._try("pump", self._log.pump)
 
     def _tick(self):
+        self._check_set()
         pending, self._pending = self._pending, {}
         for emit in pending.values():
             self._try("pending", emit)

@@ -70,7 +70,18 @@ On Windows, copy the inner `abledump` folder (the one with `__init__.py`) into
 Restart Live, then choose **abledump** as a Control Surface in Settings > Link, Tempo & MIDI.
 Leave Input and Output at None.
 
-From then on every set you open gets its own log: `~/abledump/<date>-<time>.jsonl`.
+From then on every set you open gets its own log: `~/abledump/<date>-<time> <set name>.jsonl`.
+
+- **Opening a set, or a new one.** Live stops the script and starts it again for the new set. The
+  old log ends with an `end` line and a new file begins.
+- **Closing the set or quitting Live.** The log ends with `end`.
+- **Saving.** The same log goes on. A new name (the first save, or Save As) is logged as a `set`
+  event, and when the log ends the file is renamed to carry the name the set has then.
+- **Starting and stopping playback.** The same log goes on, with `song` events for `is_playing`.
+- **Changing a Control Surface setting.** Live restarts every control surface script, so the log
+  ends and a new one begins for the same set.
+- **A crash.** The log has no `end` line. The file is written every 100 ms, so at most the last
+  tick is missing.
 
 Developed and tested on Live 12.4 on macOS. Live 11 and Windows have not been tried.
 
@@ -89,7 +100,8 @@ and run any TCP listener on that machine:
 
 The local file is the buffer. If the client is down or the network drops, nothing is lost: on
 every new connection the script sends the file again from the first line, so a line with
-`"seq":1` starts a fresh, complete copy.
+`"seq":1` starts a fresh, complete copy. The script notices that a client has gone when it next
+has an event to send, so a restarted client gets its copy at the next event.
 
 | Key | Default | Meaning |
 |---|---|---|
@@ -120,7 +132,8 @@ Every line has `seq` (a counter), `t` (Unix time), `beat` (song time in beats) a
 | `select` | `track` or `scene` | The selection moved. |
 | `midi` | `channel`, `note`, `velocity` | A note arrived on the script's input port. Velocity 0 is note-off. |
 | `error` | `where`, `msg` | Something the script could not read. Logging goes on. |
-| `end` | | The set was closed. |
+| `set` | `name`, `path` | The set was saved under a new name. |
+| `end` | | Last line of a log: the set was closed, Live quit, or the script was restarted. |
 
 Tracks are `t0`, `t1`... in set order, returns are `r0`..., and there is `master`. Slots and scenes
 count from 0. In a snapshot each track has its `id`, state, `mixer` parameters, `devices` tree and
@@ -162,6 +175,11 @@ On a set with 130 devices and 3,656 parameters the script attaches 4,217 listene
 the set opens. Each `snapshot` event reports `listeners` and `bind_ms` for your set. After that it
 runs only when something changes, plus a tick every 100 ms that writes the file and feeds the
 stream. Network sends never block: if the client is slow or gone, Live does not wait for it.
+
+Adding or removing a track is the expensive moment: the whole set is bound again and a new
+snapshot is written. In a 96-minute set that grew from 3 to 15 tracks, the last of these attached
+22,923 listeners in 580 ms and wrote a 360 KB snapshot. Set `params` to `"top"` or `false` if you
+notice it.
 
 ## What is in a log
 
