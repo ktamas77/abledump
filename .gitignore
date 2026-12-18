@@ -1,0 +1,4 @@
+__pycache__/
+.DS_Store
+# session logs hold names, file paths and everything played: never commit one
+*.jsonl

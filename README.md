@@ -1,0 +1,179 @@
+# abledump
+
+**A flight recorder for Ableton Live.**
+
+abledump is a remote script that writes down what happens in a Live Set while you perform: which
+clips you launched and when, what you recorded, the notes in the new clips, every knob and macro
+you moved. The log is plain JSON lines, made so that an AI agent or your own script can rebuild the
+performance in Arrangement View from the set's clips plus the log.
+
+```jsonl
+{"seq":3,"t":1797625042.0,"beat":0.0,"e":"song","prop":"is_playing","value":true}
+{"seq":4,"t":1797625049.1,"beat":14.67,"e":"track","track":"t0","name":"Bass","prop":"fired_slot_index","value":0,"clip":"Bass A"}
+{"seq":5,"t":1797625049.74,"beat":16.0,"e":"track","track":"t0","name":"Bass","prop":"playing_slot_index","value":0,"clip":"Bass A"}
+{"seq":7,"t":1797625053.04,"beat":22.82,"e":"param","track":"t0","device":"0","device_name":"Acid Bass","param":"Filter Sweep","value":0.41}
+{"seq":8,"t":1797625053.14,"beat":23.03,"e":"param","track":"t0","device":"0","device_name":"Acid Bass","param":"Filter Sweep","value":0.57}
+{"seq":9,"t":1797625057.44,"beat":31.7,"e":"track","track":"t1","name":"Keys","prop":"arm","value":true}
+{"seq":10,"t":1797625057.59,"beat":32.0,"e":"clip_added","track":"t1","slot":0,"name":"","is_recording":true,"looping":true,"loop_start":0.0,"loop_end":4.0,"start_marker":0.0,"end_marker":4.0,"muted":false,"color":1,"is_midi_clip":true,"length":4.0}
+{"seq":13,"t":1797625065.53,"beat":48.4,"e":"notes","track":"t1","slot":0,"clip":"","notes":[[57,0.0,0.5,96,false],[60,0.5,0.25,101,false],[64,1.0,1.0,88,false]]}
+```
+
+Read top to bottom: playback starts, the clip "Bass A" is launched late in bar 4 and starts on the
+bar line at beat 16, a macro is swept, a track is armed, a new clip is recorded into an empty slot,
+and its notes are dumped when the recording ends.
+
+## Why
+
+Live can record a Session View performance into the Arrangement, but only if you armed it first.
+abledump needs no arming. Open a set and it is logging, to a file that a program can read, and
+optionally to another machine while you play.
+
+## How it works
+
+```mermaid
+flowchart LR
+    P[Push, mouse, any controller] --> L[Ableton Live]
+    L -- "Live Object Model listeners" --> A[abledump]
+    A --> F[("~/abledump/*.jsonl")]
+    F -- "TCP, replayed on reconnect" --> C[client]
+    F --> R[AI agent rebuilds the arrangement]
+```
+
+The script listens to Live, not to the controller, so it logs an action whatever caused it. It
+runs inside Live as a Control Surface: one Python file, standard library only, no threads, and
+nothing else to start before a show.
+
+## What it logs
+
+- Clip launches: when the launch was pressed and when the clip really started
+- Scene launches
+- Clips added and removed, with their loop and marker settings
+- The notes of every MIDI clip that is recorded, added or edited
+- The file path of recorded audio clips
+- Transport, tempo, time signature, record and overdub state
+- Arm, mute, solo
+- Volume, pan, sends and every device parameter, rack macros included
+- Tracks, scenes and devices that are added, removed or moved
+- A full snapshot of the set at the start, so the log can be read on its own
+
+## Install
+
+macOS:
+
+    git clone https://github.com/ktamas77/abledump
+    sh abledump/install.sh
+
+The script finds your User Library, wherever you keep it, and links itself into `Remote Scripts`.
+On Windows, copy the inner `abledump` folder (the one with `__init__.py`) into
+`Documents\Ableton\User Library\Remote Scripts`.
+
+Restart Live, then choose **abledump** as a Control Surface in Settings > Link, Tempo & MIDI.
+Leave Input and Output at None.
+
+From then on every set you open gets its own log: `~/abledump/<date>-<time>.jsonl`.
+
+Developed and tested on Live 12.4 on macOS. Live 11 and Windows have not been tried.
+
+## Stream it to another machine
+
+The file is always written. To also send it somewhere while you play, create
+`~/abledump/config.json`:
+
+```json
+{"host": "192.168.1.20", "port": 9100}
+```
+
+and run any TCP listener on that machine:
+
+    nc -lk 9100 >> dump.jsonl
+
+The local file is the buffer. If the client is down or the network drops, nothing is lost: on
+every new connection the script sends the file again from the first line, so a line with
+`"seq":1` starts a fresh, complete copy.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `host` | none | IP address of the client. Use an IP: a host name would make Live wait for DNS. |
+| `port` | `9100` | TCP port of the client. |
+| `params` | `true` | `true`: listen to every device parameter. `"top"`: skip devices inside rack chains. `false`: mixer only. |
+
+The config is read when the script starts, which is when a set is opened or the Control Surface is
+chosen. The stream is plain text, so keep it on a network you trust.
+
+## Events
+
+Every line has `seq` (a counter), `t` (Unix time), `beat` (song time in beats) and `e` (the event).
+
+| `e` | Fields | Meaning |
+|---|---|---|
+| `session` | `live`, `set`, `path`, `config` | First line of a log. |
+| `snapshot` | `tempo`, `song`, `scenes`, `tracks` | The whole set: at the start, and again when a track is added or removed. Later events refer to the newest one. |
+| `song` | `prop`, `value` | Transport and song settings: `is_playing`, `tempo`, `record_mode` (Arrangement record), `session_record`, `metronome` and more. |
+| `track` | `track`, `name`, `prop`, `value`, `clip` | `fired_slot_index`: a launch was pressed (-2 is the stop button, -1 none). `playing_slot_index`: the clip in that slot started (-2 stopped, -1 Arrangement recording with no Session clip). Also `arm`, `mute`, `solo`, `name`. |
+| `scene` | `scene`, `name`, `triggered` | A scene was launched. |
+| `clip_added`, `clip_removed` | `track`, `slot`, clip properties | A clip appeared in a slot (recorded, duplicated, pasted) or left it. |
+| `clip` | `track`, `slot`, clip properties | A clip changed: loop, markers, name, `is_recording` and more. |
+| `notes` | `track`, `slot`, `clip`, `notes` | All notes of a MIDI clip that was added, recorded or edited, as `[pitch, start, duration, velocity, muted]` with times in beats on the clip's own timeline. The last one for a clip is its current state. |
+| `param` | `track`, `device`, `device_name`, `param`, `value` | A parameter moved. `device` is `mixer` or a path: `0` is the track's first device, `0/2/1` is device 0, chain 2, device 1. |
+| `scenes` | `scenes`, `clips` | Scenes were added, removed or moved: the new scene names and clip grid. |
+| `devices` | `track`, `devices` | A track's devices changed: its new device tree. |
+| `select` | `track` or `scene` | The selection moved. |
+| `midi` | `channel`, `note`, `velocity` | A note arrived on the script's input port. Velocity 0 is note-off. |
+| `error` | `where`, `msg` | Something the script could not read. Logging goes on. |
+| `end` | | The set was closed. |
+
+Tracks are `t0`, `t1`... in set order, returns are `r0`..., and there is `master`. Slots and scenes
+count from 0. In a snapshot each track has its `id`, state, `mixer` parameters, `devices` tree and
+`clips` by slot, and each parameter is `[name, value, min, max]`.
+
+Parameters, tempo and clip settings are logged at most ten times a second. A parameter that only
+follows automation is not logged, because that automation is already in the set.
+
+## Rebuilding a performance
+
+abledump records; it does not rebuild. The log is shaped so that the rebuilding is mechanical:
+
+1. Take the newest `snapshot` before an event to know what `t0` or slot 5 means at that moment.
+2. Each `playing_slot_index` event places that slot's clip on that track at `beat`, until the
+   next one on the same track. -2 ends it.
+3. `clip_added` and `notes` give the clips that did not exist in the saved set.
+4. `param` events are automation breakpoints for that parameter.
+5. `song` events give tempo changes and when the transport stopped and started. `beat` can jump
+   back when playback is restarted, so use `t` to order the parts.
+
+Give an agent the log and the set, and ask for the arrangement.
+
+## Limits
+
+- **Notes that are played but not recorded.** Notes recorded into a clip are logged in full.
+  Notes played live without recording are logged only if you give the abledump Control Surface an
+  Input port. It then logs a copy of each note on that port as a `midi` event, and the track still
+  gets the note. These are the notes as the hardware sends them, which for pads may be pad numbers
+  and not pitches. This has not been tried with Push 3.
+- **Controller buttons.** Push 3 is driven by its own process, so its button presses cannot be
+  read. What they change in Live is logged.
+- **Modulated parameters.** A parameter moved by an LFO or a Max for Live device is logged ten
+  times a second for as long as it moves. Set `params` to `"top"` or `false` if that fills the log.
+- **Audio.** Recorded audio is not copied. The log has the path of the recorded file.
+
+## What it costs
+
+On a set with 130 devices and 3,656 parameters the script attaches 4,217 listeners in 51 ms when
+the set opens. Each `snapshot` event reports `listeners` and `bind_ms` for your set. After that it
+runs only when something changes, plus a tick every 100 ms that writes the file and feeds the
+stream. Network sends never block: if the client is slow or gone, Live does not wait for it.
+
+## What is in a log
+
+Track, clip, scene and device names, the path of the set and of recorded audio files, and
+everything you played into clips. It stays on your machine unless you set `host`.
+
+## Development
+
+    python3.11 test_abledump.py
+
+runs the script against a fake Live API and a real TCP socket. Live 12 embeds Python 3.11.
+
+## License
+
+[MIT](LICENSE)

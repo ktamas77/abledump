@@ -1,0 +1,358 @@
+"""abledump: a Live remote script that logs what happens in a set, as JSON lines.
+
+It listens to the Live Object Model, so it sees an action whatever caused it
+(Push, mouse, another controller). Every event is appended to
+~/abledump/<start time>.jsonl. With "host" set in ~/abledump/config.json the
+same file is also streamed over TCP: the file is the buffer, and every new
+connection gets it again from the first line.
+"""
+import json
+import os
+import select
+import socket
+import time
+
+import Live
+from ableton.v2.control_surface import ControlSurface
+
+HOME = os.path.expanduser("~/abledump")
+DEFAULTS = {
+    "host": None,    # IP of the machine that collects the stream. An IP: a name would block Live on DNS.
+    "port": 9100,
+    "params": True,  # True: every device parameter. "top": not inside rack chains. False: mixer only.
+}
+RETRY_S = 3          # seconds between connection attempts
+NOTES_QUIET_S = 1.0  # a clip's notes are dumped once they have not changed for this long
+
+# Changes of these are logged the moment they happen.
+SONG_PROPS = (
+    "is_playing", "record_mode", "session_record", "overdub", "arrangement_overdub", "back_to_arranger",
+    "metronome", "loop", "signature_numerator", "signature_denominator", "clip_trigger_quantization",
+    "root_note", "scale_name", "groove_amount",
+)
+TRACK_PROPS = {  # by kind of track: t = track, r = return, m = master
+    "t": ("name", "mute", "solo", "arm", "fired_slot_index", "playing_slot_index"),
+    "r": ("name", "mute", "solo"),
+    "m": ("name",),
+}
+CLIP_PROPS = ("name", "is_recording", "looping", "loop_start", "loop_end", "start_marker", "end_marker", "muted")
+AUDIO_CLIP_PROPS = ("pitch_coarse", "gain", "warping")
+CLIP_INFO = CLIP_PROPS + AUDIO_CLIP_PROPS + ("color", "is_midi_clip", "length", "file_path")
+
+
+def get(obj, name, default=None):
+    """An LOM property that may not exist for this object (arm on a group track, gain on a MIDI clip)."""
+    try:
+        return getattr(obj, name)
+    except Exception:
+        return default
+
+
+def props(obj, names):
+    return {name: value for name in names if (value := get(obj, name)) is not None}
+
+
+def load_config(path):
+    config = dict(DEFAULTS)
+    try:
+        with open(path) as f:
+            config.update(json.load(f))
+    except FileNotFoundError:
+        pass
+    except ValueError as e:  # a broken config must not stop the logging
+        config["config_error"] = str(e)
+    return config
+
+
+class Log:
+    """The JSONL file, and the optional TCP stream of that file."""
+
+    def __init__(self, path, host=None, port=9100):
+        self.path = path
+        self.file = open(path, "ab")
+        self.size = self.file.tell()  # bytes in the file
+        self.seq = 0
+        self.addr = (host, port) if host else None
+        self.sock = None
+        self.sent = 0                 # bytes of the file that the current connection has got
+        self.retry_at = 0.0
+
+    def write(self, event):
+        self.seq += 1
+        line = json.dumps({"seq": self.seq, **event}, separators=(",", ":"), default=str).encode() + b"\n"
+        self.file.write(line)
+        self.size += len(line)
+
+    def pump(self):
+        """Flush the file and send the client what it has not got yet. Never blocks: Live's main thread calls it."""
+        self.file.flush()
+        if not self.addr:
+            return
+        try:
+            if self.sock is None:
+                if time.time() < self.retry_at:
+                    return
+                self.retry_at = time.time() + RETRY_S
+                self.sent = 0
+                self.sock = socket.socket()
+                self.sock.setblocking(False)
+                if hasattr(socket, "SO_NOSIGPIPE"):  # writing to a closed peer must not signal Live
+                    self.sock.setsockopt(socket.SOL_SOCKET, socket.SO_NOSIGPIPE, 1)
+                self.sock.connect_ex(self.addr)
+            readable, writable, _ = select.select([self.sock], [self.sock], [], 0)
+            if readable and not self.sock.recv(4096):
+                raise OSError("closed by peer")
+            if writable and self.sent < self.size:
+                with open(self.path, "rb") as f:
+                    f.seek(self.sent)
+                    self.sent += self.sock.send(f.read(65536), getattr(socket, "MSG_NOSIGNAL", 0))
+        except OSError:  # refused, reset, unreachable: reconnect later and replay from the first line
+            if self.sock:
+                self.sock.close()
+            self.sock = None
+
+    def close(self):
+        self.pump()
+        self.file.close()
+        if self.sock:
+            self.sock.close()
+
+
+class Abledump(ControlSurface):
+    def __init__(self, c_instance):
+        super().__init__(c_instance)
+        self._song = c_instance.song()
+        self._subs = {}       # group -> [(object, property, callback)]: the LOM listeners we added
+        self._tracks = {}     # track id -> track. Ids: t0.. tracks, r0.. returns, master
+        self._dirty = set()   # what to bind again on the next tick: "all", "scenes" or a track id
+        self._pending = {}    # events of chatty properties, held back so each is logged once per tick
+        self._notes_due = {}  # (track id, slot) -> (time, clip): clips whose notes are to be dumped
+        os.makedirs(HOME, exist_ok=True)
+        config = load_config(os.path.join(HOME, "config.json"))
+        self._params = config["params"]
+        self._log = Log(os.path.join(HOME, time.strftime("%Y%m%d-%H%M%S.jsonl")), config["host"], config["port"])
+        app = Live.Application.get_application()
+        self.emit("session", started=time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+                  live="%d.%d.%d" % (app.get_major_version(), app.get_minor_version(), app.get_bugfix_version()),
+                  set=get(self._song, "name"), path=get(self._song, "file_path"), config=config)
+        self._try("bind", self._bind_all)
+        self.show_message("abledump: logging to " + self._log.path)
+
+    def disconnect(self):
+        self._unwatch()
+        self.emit("end")
+        self._log.close()
+        super().disconnect()
+
+    def emit(self, event, **fields):
+        self._log.write({"t": round(time.time(), 3), "beat": round(get(self._song, "current_song_time", 0.0), 4),
+                         "e": event, **fields})
+
+    def _try(self, where, fn, *args):
+        """Run fn. A failure becomes an "error" event, so one bad object cannot stop the logging."""
+        try:
+            return fn(*args)
+        except Exception as e:
+            self.emit("error", where=where, msg=repr(e))
+
+    # --- listeners ---------------------------------------------------------
+
+    def _watch(self, group, obj, prop, fn):
+        """Call fn when obj.prop changes. The listener is filed under group, for _unwatch."""
+        def callback():
+            self._try(prop, fn)
+        try:
+            getattr(obj, "add_%s_listener" % prop)(callback)
+            self._subs.setdefault(group, []).append((obj, prop, callback))
+        except Exception as e:
+            self.emit("error", where="watch " + prop, msg=repr(e))
+
+    def _unwatch(self, group=""):
+        """Remove the listeners of a group and of the groups below it. "" removes all."""
+        for key in [k for k in self._subs if not group or k == group or k.startswith(group + "/")]:
+            for obj, prop, callback in self._subs.pop(key):
+                try:
+                    getattr(obj, "remove_%s_listener" % prop)(callback)
+                except Exception:
+                    pass  # the object is gone, and its listeners with it
+
+    def _later(self, emit):
+        """For a property that changes many times a second: log it once, on the next tick."""
+        self._pending[id(emit)] = emit
+
+    # --- the set -----------------------------------------------------------
+
+    def _bind_all(self):
+        """Listen to everything in the set, and log a snapshot of it."""
+        started = time.time()
+        self._unwatch()
+        song = self._song
+        for prop in SONG_PROPS:
+            self._watch("song", song, prop, lambda prop=prop: self.emit("song", prop=prop, value=get(song, prop)))
+        tempo = lambda: self.emit("song", prop="tempo", value=round(song.tempo, 3))
+        self._watch("song", song, "tempo", lambda: self._later(tempo))
+        for prop in ("tracks", "return_tracks"):
+            self._watch("song", song, prop, lambda: self._dirty.add("all"))
+        self._watch("song", song, "scenes", lambda: self._dirty.add("scenes"))
+        self._watch("song", song.view, "selected_track",
+                    lambda: self.emit("select", track=self._track_id(song.view.selected_track)))
+        self._watch("song", song.view, "selected_scene",
+                    lambda: self.emit("select", scene=list(song.scenes).index(song.view.selected_scene)))
+        self._tracks = dict([("t%d" % i, t) for i, t in enumerate(song.tracks)]
+                            + [("r%d" % i, t) for i, t in enumerate(song.return_tracks)]
+                            + [("master", song.master_track)])
+        # ponytail: a track or return added or removed binds the whole set again (a hitch on big sets);
+        # bind only the changed tracks if that ever shows in bind_ms.
+        self.emit("snapshot", tempo=song.tempo, song=props(song, SONG_PROPS), scenes=self._bind_scenes(),
+                  tracks=[self._bind_track(tid) for tid in self._tracks],
+                  listeners=sum(len(subs) for subs in self._subs.values()),
+                  bind_ms=round((time.time() - started) * 1000))
+
+    def _track_id(self, track):
+        return next((tid for tid, t in self._tracks.items() if t == track), None)
+
+    def _bind_scenes(self):
+        self._unwatch("scenes")
+        for i, scene in enumerate(self._song.scenes):
+            self._watch("scenes", scene, "is_triggered", lambda i=i, scene=scene: self.emit(
+                "scene", scene=i, name=scene.name, triggered=scene.is_triggered))
+        return [scene.name for scene in self._song.scenes]
+
+    def _bind_track(self, tid):
+        track, group = self._tracks[tid], tid + "/track"
+        for prop in TRACK_PROPS[tid[0]]:
+            if prop != "arm" or get(track, "can_be_armed"):
+                self._watch(group, track, prop, lambda prop=prop: self._track_changed(tid, prop))
+        self._watch(group, track, "devices", lambda: self._dirty.add(tid))
+        mixer = track.mixer_device
+        return {"id": tid,
+                **props(track, TRACK_PROPS["t"] + ("color", "has_midi_input", "is_foldable")),
+                "mixer": [self._watch_param(group, p, track=tid, device="mixer")
+                          for p in [mixer.volume, mixer.panning] + list(mixer.sends)],
+                "devices": self._bind_devices(tid),
+                "clips": self._bind_slots(tid)}
+
+    def _track_changed(self, tid, prop):
+        track = self._tracks[tid]
+        value = getattr(track, prop)
+        fields = {"track": tid, "name": track.name, "prop": prop, "value": value}
+        if prop.endswith("slot_index") and value >= 0:
+            fields["clip"] = get(track.clip_slots[value].clip, "name")
+        self.emit("track", **fields)
+
+    def _watch_param(self, group, param, **where):
+        """Log the changes of one parameter. Returns its [name, value, min, max] for the snapshot."""
+        def emit():
+            if get(param, "automation_state", 0) != 1:  # 1: it follows automation, which is in the set already
+                self.emit("param", **where, param=param.name, value=round(param.value, 4))
+        self._watch(group, param, "value", lambda: self._later(emit))
+        return [param.name, round(param.value, 4), param.min, param.max]
+
+    def _bind_devices(self, tid):
+        """Listen to a track's devices, and to those inside rack chains. Returns the device tree."""
+        group = tid + "/devices"
+        self._unwatch(group)
+        changed = lambda: self._dirty.add(tid)
+
+        def walk(devices, path):
+            tree = []
+            for i, device in enumerate(devices):
+                here = "%s%d" % (path, i)
+                info = {"device": here, "name": device.name, "class": get(device, "class_name")}
+                if self._params is True or (self._params == "top" and not path):
+                    info["params"] = [self._watch_param(group, p, track=tid, device=here, device_name=device.name)
+                                      for p in device.parameters]
+                if get(device, "can_have_chains"):
+                    self._watch(group, device, "chains", changed)
+                    info["chains"] = []
+                    for c, chain in enumerate(device.chains):
+                        self._watch(group, chain, "devices", changed)
+                        info["chains"].append({"name": chain.name,
+                                               "devices": walk(chain.devices, "%s/%d/" % (here, c))})
+                tree.append(info)
+            return tree
+
+        return walk(self._tracks[tid].devices, "")
+
+    def _bind_slots(self, tid):
+        """Listen to a track's clip slots and clips. Returns {slot: clip info}."""
+        self._unwatch(tid + "/slots")
+        clips = {}
+        for i, slot in enumerate(get(self._tracks[tid], "clip_slots", ())):
+            self._watch(tid + "/slots", slot, "has_clip", lambda i=i, slot=slot: self._slot_changed(tid, i, slot))
+            if slot.has_clip:
+                clips[i] = self._bind_clip(tid, i, slot.clip)
+        return clips
+
+    def _slot_changed(self, tid, i, slot):
+        self._unwatch("%s/slots/%d" % (tid, i))
+        if not slot.has_clip:
+            return self.emit("clip_removed", track=tid, slot=i)
+        self.emit("clip_added", **self._bind_clip(tid, i, slot.clip))
+        if get(slot.clip, "is_midi_clip"):
+            self._notes_soon(tid, i, slot.clip)
+
+    def _bind_clip(self, tid, i, clip):
+        group = "%s/slots/%d" % (tid, i)
+        midi = get(clip, "is_midi_clip")
+        info = lambda: {"track": tid, "slot": i, **props(clip, CLIP_INFO)}
+        emit = lambda: self.emit("clip", **info())
+        for prop in CLIP_PROPS + (() if midi else AUDIO_CLIP_PROPS):
+            self._watch(group, clip, prop, lambda: self._later(emit))
+        if midi:
+            for prop in ("notes", "is_recording"):
+                self._watch(group, clip, prop, lambda: self._notes_soon(tid, i, clip))
+        return info()
+
+    def _notes_soon(self, tid, i, clip):
+        self._notes_due[(tid, i)] = (time.time() + NOTES_QUIET_S, clip)
+
+    def _dump_notes(self, tid, i, clip):
+        notes = clip.get_notes_extended(0, 128, -8192, 16384)  # every pitch, 2048 bars either side of 0
+        self.emit("notes", track=tid, slot=i, clip=clip.name, notes=[
+            [n.pitch, round(n.start_time, 4), round(n.duration, 4), round(n.velocity), n.mute] for n in notes])
+
+    # --- called by Live ----------------------------------------------------
+
+    def update_display(self):
+        """Live calls this every 100 ms."""
+        super().update_display()
+        self._try("tick", self._tick)
+        self._try("pump", self._log.pump)
+
+    def _tick(self):
+        pending, self._pending = self._pending, {}
+        for emit in pending.values():
+            self._try("pending", emit)
+        now = time.time()
+        for key in [k for k, (due, _) in self._notes_due.items() if due <= now]:
+            self._try("notes", self._dump_notes, *key, self._notes_due.pop(key)[1])
+        dirty, self._dirty = self._dirty, set()
+        if "all" in dirty:
+            return self._bind_all()
+        if "scenes" in dirty:  # slots moved, and a duplicated scene brings clips that no has_clip announced
+            self.emit("scenes", scenes=self._bind_scenes(),
+                      clips={tid: self._bind_slots(tid) for tid in self._tracks if tid[0] == "t"})
+        for tid in dirty - {"scenes"}:
+            if tid in self._tracks:
+                self.emit("devices", track=tid, devices=self._bind_devices(tid))
+
+    def build_midi_map(self, midi_map_handle):
+        """Ask for a copy of every note that arrives on our input port. The track still gets the note."""
+        super().build_midi_map(midi_map_handle)
+        handle = self._c_instance.handle()
+        for channel in range(16):
+            for note in range(128):
+                Live.MidiMap.forward_midi_note(handle, midi_map_handle, channel, note, False)
+
+    def receive_midi(self, midi_bytes):
+        status, note, velocity = midi_bytes[:3]
+        self.emit("midi", channel=status & 15, note=note, velocity=velocity if status & 0xF0 == 0x90 else 0)
+
+    def receive_midi_chunk(self, midi_chunk):
+        for midi_bytes in midi_chunk:
+            self._try("midi", self.receive_midi, midi_bytes)
+
+
+def create_instance(c_instance):
+    return Abledump(c_instance)

@@ -1,0 +1,11 @@
+#!/bin/sh
+# Link the remote script into Live's User Library. macOS only.
+# The library's place is read from the newest Live preferences, as it can be moved (iCloud, another disk).
+set -e
+cfg=$(ls -t "$HOME/Library/Preferences/Ableton"/Live\ */Library.cfg | head -1)
+lib=$(grep -a -A1 'ProjectName Value="User Library"' "$cfg" | sed -n 's/.*ProjectPath Value="\([^"]*\)".*/\1/p')
+dest="${lib:-$HOME/Music/Ableton}/User Library/Remote Scripts"
+mkdir -p "$dest"
+ln -sfn "$(cd "$(dirname "$0")" && pwd)/abledump" "$dest/abledump"
+echo "Linked $dest/abledump"
+echo "Restart Live, then Settings > Link, Tempo & MIDI > Control Surface: abledump"
