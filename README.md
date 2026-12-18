@@ -70,7 +70,8 @@ On Windows, copy the inner `abledump` folder (the one with `__init__.py`) into
 `Documents\Ableton\User Library\Remote Scripts`.
 
 Restart Live, then choose **abledump** as a Control Surface in Settings > Link, Tempo & MIDI.
-Leave Input and Output at None.
+Leave Output at None. Input can stay at None too, but then the
+[notes you play without recording](#notes-you-play-without-recording) are not logged.
 
 From then on every set you open gets its own log: `~/abledump/<date>-<time> <set name>.jsonl`.
 
@@ -87,6 +88,27 @@ From then on every set you open gets its own log: `~/abledump/<date>-<time> <set
 
 Developed and tested on Live 12.4 on macOS. On Windows the tests pass, but the script has not been
 run in Live there. Live 11 has not been tried.
+
+## Notes you play without recording
+
+**By default these are not in the log.** abledump reads clips, so it has every note you record.
+A part you play over the running clips without recording it reaches no clip, and with Input at
+None the script never sees it. If the log should hold everything you played, give abledump an
+Input port:
+
+1. In Settings > Link, Tempo & MIDI, set **Input** on the abledump row to the port your notes
+   arrive on. Leave Output at None.
+   - A keyboard or pad controller: its own port.
+   - Push 3: probably `FromPush`. Live lists that input, with Track and MPE on, only while Push 3
+     is connected.
+2. Play a note on an armed track. You should still hear it, and the log should get `midi` lines.
+
+The script asks Live for a copy of every note-on and note-off on that port without consuming
+them, so the track should still get the notes.
+
+**This part has not yet been run in Live, with Push 3 or with anything else. Do step 2 before a
+set you care about.** Only notes are logged: no pressure, pitch bend or controllers. A port that
+sends pad numbers gives pad numbers in the log, not pitches.
 
 ## Stream it to another machine
 
@@ -161,11 +183,9 @@ Give an agent the log and the set, and ask for the arrangement.
 
 ## Limits
 
-- **Notes that are played but not recorded.** Notes recorded into a clip are logged in full.
-  Notes played live without recording are logged only if you give the abledump Control Surface an
-  Input port. It then logs a copy of each note on that port as a `midi` event, and the track still
-  gets the note. These are the notes as the hardware sends them, which for pads may be pad numbers
-  and not pitches. This has not been tried with Push 3.
+- **Notes that are played but not recorded** are logged only if abledump has an Input port, and
+  that part has not yet been run in Live. See
+  [Notes you play without recording](#notes-you-play-without-recording).
 - **Controller buttons.** Push 3 is driven by its own process, so its button presses cannot be
   read. What they change in Live is logged.
 - **Modulated parameters.** A parameter moved by an LFO or a Max for Live device is logged ten
@@ -199,6 +219,11 @@ need nothing but Python. Live 12 embeds Python 3.11. Changes are listed in
 
 CI runs the tests on Linux, macOS and Windows, and lints with `ruff check`, `ruff format --check`,
 `shellcheck` and `actionlint`.
+
+A release is made by a pull request that raises `__version__` and adds the entry to
+`CHANGELOG.md`. Once it is merged and the tests have passed on `main`, CI makes the tag and the
+[GitHub release](https://github.com/ktamas77/abledump/releases), with the changelog entry as
+its notes.
 
 Pull requests are welcome. The maintainer reviews and merges them by hand.
 
