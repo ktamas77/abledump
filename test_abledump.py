@@ -3,6 +3,7 @@
 Run with the Python that Live embeds:  python3.11 test_abledump.py
 The fake accepts any listener name, so this checks the logic, not that Live has each property.
 """
+
 import glob
 import json
 import os
@@ -43,21 +44,37 @@ class FakeControlSurface:
     def __init__(self, c_instance):
         self._c_instance = c_instance
 
-    def update_display(self): pass
-    def build_midi_map(self, midi_map_handle): pass
-    def disconnect(self): pass
-    def show_message(self, message): pass
+    def update_display(self):
+        pass
+
+    def build_midi_map(self, midi_map_handle):
+        pass
+
+    def disconnect(self):
+        pass
+
+    def show_message(self, message):
+        pass
 
 
 forwarded = []
 live = types.ModuleType("Live")
-live.Application = types.SimpleNamespace(get_application=lambda: types.SimpleNamespace(
-    get_major_version=lambda: 12, get_minor_version=lambda: 4, get_bugfix_version=lambda: 17))
+live.Application = types.SimpleNamespace(
+    get_application=lambda: types.SimpleNamespace(
+        get_major_version=lambda: 12, get_minor_version=lambda: 4, get_bugfix_version=lambda: 17
+    )
+)
 live.MidiMap = types.SimpleNamespace(forward_midi_note=lambda *args: forwarded.append(args))
 surface = types.ModuleType("ableton.v2.control_surface")
 surface.ControlSurface = FakeControlSurface
-sys.modules.update({"Live": live, "ableton": types.ModuleType("ableton"),
-                    "ableton.v2": types.ModuleType("ableton.v2"), "ableton.v2.control_surface": surface})
+sys.modules.update(
+    {
+        "Live": live,
+        "ableton": types.ModuleType("ableton"),
+        "ableton.v2": types.ModuleType("ableton.v2"),
+        "ableton.v2.control_surface": surface,
+    }
+)
 import abledump  # noqa: E402
 
 
@@ -66,10 +83,23 @@ def param(name, value=0.5, automation_state=0):
 
 
 def clip(name, notes=()):
-    c = Obj(name=name, is_midi_clip=True, is_recording=False, length=4.0, looping=True, loop_start=0.0,
-            loop_end=4.0, start_marker=0.0, end_marker=4.0, muted=False, color=1, notes=list(notes))
+    c = Obj(
+        name=name,
+        is_midi_clip=True,
+        is_recording=False,
+        length=4.0,
+        looping=True,
+        loop_start=0.0,
+        loop_end=4.0,
+        start_marker=0.0,
+        end_marker=4.0,
+        muted=False,
+        color=1,
+        notes=list(notes),
+    )
     c.get_notes_extended = lambda *args: [
-        Obj(pitch=p, start_time=s, duration=d, velocity=v, mute=False) for p, s, d, v in c.notes]
+        Obj(pitch=p, start_time=s, duration=d, velocity=v, mute=False) for p, s, d, v in c.notes
+    ]
     return c
 
 
@@ -78,9 +108,21 @@ def slot(c=None):
 
 
 def track(name, slots=(), devices=()):
-    return Obj(name=name, color=0, has_midi_input=True, is_foldable=False, can_be_armed=True, arm=False,
-               mute=False, solo=False, fired_slot_index=-1, playing_slot_index=-2, clip_slots=list(slots),
-               devices=list(devices), mixer_device=Obj(volume=param("Volume", 0.85), panning=param("Pan"), sends=[]))
+    return Obj(
+        name=name,
+        color=0,
+        has_midi_input=True,
+        is_foldable=False,
+        can_be_armed=True,
+        arm=False,
+        mute=False,
+        solo=False,
+        fired_slot_index=-1,
+        playing_slot_index=-2,
+        clip_slots=list(slots),
+        devices=list(devices),
+        mixer_device=Obj(volume=param("Volume", 0.85), panning=param("Pan"), sends=[]),
+    )
 
 
 def main():
@@ -95,14 +137,27 @@ def main():
         json.dump({"host": "127.0.0.1", "port": server.getsockname()[1]}, f)
 
     macro, inner, automated = param("Macro 1"), param("Decay"), param("Cutoff", automation_state=1)
-    rack = Obj(name="Rack", class_name="InstrumentGroupDevice", parameters=[macro, automated], can_have_chains=True,
-               chains=[Obj(name="Chain", devices=[Obj(name="Operator", class_name="Operator", parameters=[inner])])])
+    rack = Obj(
+        name="Rack",
+        class_name="InstrumentGroupDevice",
+        parameters=[macro, automated],
+        can_have_chains=True,
+        chains=[Obj(name="Chain", devices=[Obj(name="Operator", class_name="Operator", parameters=[inner])])],
+    )
     bass = track("Bass", [slot(clip("Bass A")), slot()], [rack])
     drums = track("Drums", [slot(), slot()])
-    song = Obj(name="demo", file_path="/tmp/demo.als", current_song_time=0.0, tempo=120.0, is_playing=False,
-               tracks=[bass, drums], return_tracks=[], master_track=track("Master"),
-               scenes=[Obj(name="A", is_triggered=False), Obj(name="B", is_triggered=False)],
-               view=Obj(selected_track=bass, selected_scene=None))
+    song = Obj(
+        name="demo",
+        file_path="/tmp/demo.als",
+        current_song_time=0.0,
+        tempo=120.0,
+        is_playing=False,
+        tracks=[bass, drums],
+        return_tracks=[],
+        master_track=track("Master"),
+        scenes=[Obj(name="A", is_triggered=False), Obj(name="B", is_triggered=False)],
+        view=Obj(selected_track=bass, selected_scene=None),
+    )
     s = abledump.create_instance(Obj(song=lambda: song, handle=lambda: 7))
 
     def events(kind=None):
@@ -115,6 +170,8 @@ def main():
     # start: a session line, then a snapshot of the whole set
     assert [e["e"] for e in events()] == ["session", "snapshot"]
     assert events("session")[0]["version"] == abledump.__version__
+    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "CHANGELOG.md")) as f:
+        assert "## [%s]" % abledump.__version__ in f.read()  # a release changes both
     snap = events("snapshot")[0]
     assert snap["scenes"] == ["A", "B"] and [t["id"] for t in snap["tracks"]] == ["t0", "t1", "master"]
     assert snap["tracks"][0]["clips"]["0"]["name"] == "Bass A"
@@ -232,8 +289,11 @@ def main():
     assert sum(o.count() for o in everything) == 0
     assert events("end")
     # the file carries the start time and the name the set had at the end
-    assert os.path.basename(s._log.path).endswith(" demo 2.jsonl") and os.listdir(abledump.HOME).count(
-        os.path.basename(s._log.path)) == 1 and len(glob.glob(os.path.join(abledump.HOME, "*.jsonl"))) == 1
+    assert (
+        os.path.basename(s._log.path).endswith(" demo 2.jsonl")
+        and os.listdir(abledump.HOME).count(os.path.basename(s._log.path)) == 1
+        and len(glob.glob(os.path.join(abledump.HOME, "*.jsonl"))) == 1
+    )
     print("ok: %d events" % len(events()))
 
 
