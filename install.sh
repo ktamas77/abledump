@@ -7,6 +7,8 @@ cfg=$(ls -t "$HOME/Library/Preferences/Ableton"/Live\ */Library.cfg | head -1)
 lib=$(grep -a -A1 'ProjectName Value="User Library"' "$cfg" | sed -n 's/.*ProjectPath Value="\([^"]*\)".*/\1/p')
 dest="${lib:-$HOME/Music/Ableton}/User Library/Remote Scripts"
 mkdir -p "$dest"
-ln -sfn "$(cd "$(dirname "$0")" && pwd)/abledump" "$dest/abledump"
+# pwd -L: the path as it was given, links not followed. Run from Homebrew's opt folder, the link
+# then goes through opt and still reaches the script after an upgrade.
+ln -sfn "$(cd "$(dirname "$0")" && pwd -L)/abledump" "$dest/abledump"
 echo "Linked $dest/abledump"
 echo "Restart Live, then Settings > Link, Tempo & MIDI > Control Surface: abledump"
