@@ -2,6 +2,19 @@
 
 Changes to abledump, newest first. Versions follow [semantic versioning](https://semver.org).
 
+## [0.2.1] - 2026-12-18
+
+### Fixed
+
+- A client that went away is noticed at the script's next send on every system. On Linux it took
+  a second send when the client had closed its sending side first.
+
+### Added
+
+- Unit tests for the script, the log file and the stream, in `tests/`. They replace the single
+  self-check file.
+- CI: the tests on Linux, macOS and Windows, with `ruff`, `shellcheck` and `actionlint`.
+
 ## [0.2.0] - 2026-12-18
 
 Changes after the first real set: 96 minutes, 14,928 events.
@@ -34,5 +47,6 @@ First release.
 - Optional copy of the notes that arrive on the script's input port, as `midi` events.
 - `install.sh` for macOS, and a self-check that runs the script against a fake Live API.
 
+[0.2.1]: https://github.com/ktamas77/abledump/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/ktamas77/abledump/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/ktamas77/abledump/releases/tag/v0.1.0

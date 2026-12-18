@@ -16,7 +16,7 @@ import time
 import Live
 from ableton.v2.control_surface import ControlSurface
 
-__version__ = "0.2.0"  # also in CHANGELOG.md
+__version__ = "0.2.1"  # also in CHANGELOG.md
 
 HOME = os.path.expanduser("~/abledump")
 DEFAULTS = {
@@ -118,10 +118,13 @@ class Log:
                 if hasattr(socket, "SO_NOSIGPIPE"):  # writing to a closed peer must not signal Live
                     self.sock.setsockopt(socket.SOL_SOCKET, socket.SO_NOSIGPIPE, 1)
                 self.sock.connect_ex(self.addr)
+            error = self.sock.getsockopt(socket.SOL_SOCKET, socket.SO_ERROR)
+            if error:  # refused, reset, broken pipe: where every system reports a dead connection
+                raise OSError(error, os.strerror(error))
             readable, writable, _ = select.select([self.sock], [self.sock], [], 0)
             if readable:
-                # Raises if the connection is dead. An empty read is not that: it only says that the
-                # client will send nothing, and `nc` started without a terminal says so at once.
+                # Drop what the client sends. An empty read is no hang-up: it only says that the client
+                # will send nothing, and `nc` started without a terminal says so at once.
                 self.sock.recv(4096)
             if writable and self.sent < self.size:
                 with open(self.path, "rb") as f:

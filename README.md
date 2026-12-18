@@ -190,12 +190,13 @@ everything you played into clips. It stays on your machine unless you set `host`
 
 ## Development
 
-    python3.11 test_abledump.py
+    python3.11 -m unittest discover -s tests
 
-runs the script against a fake Live API and a real TCP socket. Live 12 embeds Python 3.11.
-Changes are listed in [CHANGELOG.md](CHANGELOG.md).
+runs the tests: the script against a fake Live API, and the stream against real TCP sockets. They
+need nothing but Python. Live 12 embeds Python 3.11. Changes are listed in
+[CHANGELOG.md](CHANGELOG.md).
 
-CI runs that self-check on Linux and macOS, and lints with `ruff check`, `ruff format --check`,
+CI runs the tests on Linux, macOS and Windows, and lints with `ruff check`, `ruff format --check`,
 `shellcheck` and `actionlint`.
 
 Pull requests are welcome. The maintainer reviews and merges them by hand.
