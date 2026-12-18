@@ -204,6 +204,32 @@ class ParamTest(DemoCase):
         self.d.automated.set("value", 0.7)
         self.assertEqual(self.events("param"), [])
 
+    def test_a_listener_call_without_a_new_value_is_not_logged(self):
+        self.d.macro.fire("value")
+        self.assertEqual(self.events("param"), [])
+
+    def test_a_value_that_went_away_and_came_back_within_a_tick_is_not_logged(self):
+        self.d.macro.set("value", 0.9)
+        self.d.macro.set("value", 0.5)
+        self.assertEqual(self.events("param"), [])
+
+    def test_a_value_that_comes_back_on_a_later_tick_is_logged(self):
+        self.d.macro.set("value", 0.9)
+        self.tick()
+        self.d.macro.set("value", 0.5)
+        self.assertEqual([e["value"] for e in self.events("param")], [0.9, 0.5])
+
+    def test_a_change_too_small_to_show_in_the_log_is_not_logged(self):
+        self.d.macro.set("value", 0.50001)
+        self.assertEqual(self.events("param"), [])
+
+    def test_the_first_hand_move_after_automation_is_logged_even_at_an_old_value(self):
+        self.d.automated.set("value", 0.7)  # automation moves it: not logged
+        self.tick()
+        self.d.automated.automation_state = 0
+        self.d.automated.set("value", 0.5)  # the value the log had last
+        self.assertFields(self.last("param"), param="Cutoff", value=0.5)
+
     def test_a_device_in_a_rack_chain_has_a_path(self):
         self.d.inner.set("value", 0.9)
         self.assertFields(self.last("param"), device="0/0/0", device_name="Operator", param="Decay")
@@ -217,6 +243,60 @@ class ParamTest(DemoCase):
     def test_the_master_volume_is_logged(self):
         self.d.song.master_track.mixer_device.volume.set("value", 0.5)
         self.assertFields(self.last("param"), track="master", device="mixer", param="Volume")
+
+
+class ParamBurstTest(Case):
+    """More parameters than a hand moves, changing in one tick: a set or a preset that loads."""
+
+    def setUp(self):
+        super().setUp()
+        self.params = [param("P%d" % i) for i in range(abledump.BURST + 8)]
+        self.start(song([track("Lead", devices=[device("Synth", self.params)])]))
+
+    def move(self, count, value=0.9):
+        for p in self.params[:count]:
+            p.set("value", value)
+
+    def test_more_changes_in_one_tick_than_a_hand_makes_are_one_event(self):
+        self.move(abledump.BURST + 1)
+        (burst,) = self.events("params")
+        self.assertEqual(len(burst["changes"]), abledump.BURST + 1)
+        self.assertEqual(
+            burst["changes"][0], {"track": "t0", "device": "0", "device_name": "Synth", "param": "P0", "value": 0.9}
+        )
+        self.assertEqual([c["param"] for c in burst["changes"]], [p.name for p in self.params[: abledump.BURST + 1]])
+        self.assertEqual(self.events("param"), [])
+
+    def test_as_many_as_a_hand_can_make_are_single_events(self):
+        self.move(abledump.BURST)
+        self.assertEqual(len(self.events("param")), abledump.BURST)
+        self.assertEqual(self.events("params"), [])
+
+    def test_changes_are_counted_by_tick(self):
+        self.move(abledump.BURST)
+        self.tick()
+        self.move(abledump.BURST, 0.1)
+        self.assertEqual(len(self.events("param")), 2 * abledump.BURST)
+        self.assertEqual(self.events("params"), [])
+
+    def test_listener_calls_without_a_new_value_do_not_count(self):
+        self.move(abledump.BURST)
+        for p in self.params[abledump.BURST :]:
+            p.fire("value")
+        self.assertEqual(len(self.events("param")), abledump.BURST)
+        self.assertEqual(self.events("params"), [])
+
+    def test_a_parameter_that_fails_in_a_burst_is_an_error_and_the_rest_is_logged(self):
+        del self.params[0].name
+        self.move(abledump.BURST + 2)
+        self.assertFields(self.last("error"), where="pending")
+        self.assertEqual(len(self.last("params")["changes"]), abledump.BURST + 1)
+
+    def test_tempo_in_the_same_tick_is_logged_on_its_own(self):
+        self.move(abledump.BURST + 1)
+        self.song.set("tempo", 128.0)
+        self.assertFields(self.last("song"), prop="tempo", value=128.0)
+        self.assertEqual(len(self.events("params")), 1)
 
 
 class ParamsTopTest(DemoCase):
@@ -427,50 +507,185 @@ class SceneTest(DemoCase):
 
 
 class TracksChangedTest(DemoCase):
-    def test_an_added_track_gives_a_new_snapshot(self):
-        self.d.song.tracks.append(track("Lead"))
-        self.d.song.fire("tracks")
-        snapshots = self.events("snapshot")
-        self.assertEqual(len(snapshots), 2)
-        self.assertEqual([t["name"] for t in snapshots[-1]["tracks"]], ["Bass", "Drums", "Lead", "Reverb", "Master"])
-
-    def test_nothing_is_watched_twice_after_it(self):
-        before = listeners(self.d.song)
-        lead = track("Lead")
-        self.d.song.tracks.append(lead)
+    def add(self, new, at=None):
+        """Put a track into the set, and let the script see it."""
+        self.d.song.tracks.insert(len(self.d.song.tracks) if at is None else at, new)
         self.d.song.fire("tracks")
         self.tick()
-        self.assertEqual(listeners(self.d.song), before + listeners(lead))
-        self.assertEqual(self.last("snapshot")["listeners"], listeners(self.d.song))
-        self.d.macro.set("value", 0.9)
-        self.assertEqual(len(self.events("param")), 1)
+        return new
 
-    def test_a_removed_track_is_no_longer_watched(self):
-        self.d.song.tracks.remove(self.d.drums)
+    def remove(self, old):
+        self.d.song.tracks.remove(old)
         self.d.song.fire("tracks")
-        self.assertEqual([t["name"] for t in self.last("snapshot")["tracks"]], ["Bass", "Reverb", "Master"])
+        self.tick()
+
+    def test_an_added_track_is_logged_with_its_id_and_the_new_order(self):
+        self.add(track("Lead", [slot(clip("Lead A")), slot()], [device("Synth", [param("Cutoff")])]))
+        event = self.last("tracks")
+        self.assertFields(event, order=["t0", "t1", "t2"], removed=[])
+        (added,) = event["added"]
+        self.assertFields(added, id="t2", name="Lead")
+        self.assertEqual(added["clips"]["0"]["name"], "Lead A")
+        self.assertEqual(added["devices"][0]["params"], [["Cutoff", 0.5, 0.0, 1.0]])
+
+    def test_an_added_track_is_described_as_in_a_snapshot(self):
+        self.add(track("Lead"))
+        self.assertEqual(set(self.last("tracks")["added"][0]), set(self.last("snapshot")["tracks"][0]))
+
+    def test_an_added_track_gives_no_new_snapshot(self):
+        self.add(track("Lead"))
+        self.assertEqual(len(self.events("snapshot")), 1)
+
+    def test_the_added_track_is_watched(self):
+        cutoff = param("Cutoff")
+        lead = self.add(track("Lead", [slot()], [device("Synth", [cutoff])]))
+        lead.set("mute", True)
+        self.assertFields(self.last("track"), track="t2", name="Lead", prop="mute")
+        cutoff.set("value", 0.9)
+        self.assertFields(self.last("param"), track="t2", device="0", param="Cutoff")
+        lead.clip_slots[0].clip = clip("Take")
+        lead.clip_slots[0].set("has_clip", True)
+        self.assertFields(self.last("clip_added"), track="t2", slot=0, name="Take")
+
+    def test_the_other_tracks_keep_the_listeners_they_had(self):
+        watched = [o for o in (self.d.macro, self.d.inner, self.d.bass, self.d.bass_clip, self.d.reverb)]
+        before = [dict((prop, list(cbs)) for prop, cbs in o.listeners.items()) for o in watched]
+        count = listeners(self.d.song)
+        lead = self.add(track("Lead", [slot(), slot()], [device("Synth", [param("Cutoff")])]))
+        for o, had in zip(watched, before, strict=True):
+            for prop, cbs in had.items():
+                self.assertEqual(len(o.listeners[prop]), len(cbs))
+                for now, then in zip(o.listeners[prop], cbs, strict=True):
+                    self.assertIs(now, then)  # not removed and added again
+        self.assertEqual(listeners(self.d.song), count + listeners(lead))
+        self.assertEqual(self.last("tracks")["listeners"], listeners(self.d.song))
+
+    def test_adding_a_track_attaches_listeners_to_that_track_only(self):
+        calls = []
+        watch = self.script._watch
+        self.script._watch = lambda group, *args: (calls.append(group), watch(group, *args))[1]
+        lead = self.add(track("Lead", [slot(), slot()], [device("Synth", [param("Cutoff")])]))
+        self.assertEqual(len(calls), listeners(lead))
+        self.assertEqual({group.split("/")[0] for group in calls}, {"t2"})
+
+    def test_a_removed_track_is_logged_and_no_longer_watched(self):
+        self.remove(self.d.drums)
+        self.assertFields(self.last("tracks"), order=["t0"], added=[], removed=["t1"])
+        self.assertEqual(listeners(self.d.drums), 0)
+        self.assertEqual(len(self.events("snapshot")), 1)
+
+    def test_a_track_keeps_its_id_when_another_is_put_before_it(self):
+        self.add(track("Lead"), at=0)
+        self.assertEqual(self.last("tracks")["order"], ["t2", "t0", "t1"])
+        self.d.bass.set("mute", True)
+        self.assertFields(self.last("track"), track="t0", name="Bass")
+        self.d.macro.set("value", 0.9)
+        self.assertFields(self.last("param"), track="t0")
+        self.d.song.view.set("selected_track", self.d.drums)
+        self.assertFields(self.last("select"), track="t1")
+
+    def test_a_track_that_moves_keeps_its_id(self):
+        self.d.song.tracks.reverse()
+        self.d.song.fire("tracks")
+        self.assertFields(self.last("tracks"), order=["t1", "t0"], added=[], removed=[])
+        self.d.drums.set("solo", True)
+        self.assertFields(self.last("track"), track="t1", name="Drums")
+
+    def test_the_id_of_a_removed_track_is_not_used_again(self):
+        self.remove(self.d.drums)
+        self.add(track("Lead"))
+        self.assertFields(self.last("tracks"), order=["t0", "t2"], removed=[])
+        self.assertEqual(self.last("tracks")["added"][0]["id"], "t2")
+
+    def test_a_track_that_replaces_another_in_one_tick_is_added_and_the_other_removed(self):
+        self.d.song.tracks[1] = track("Lead")
+        self.d.song.fire("tracks")
+        event = self.last("tracks")
+        self.assertFields(event, order=["t0", "t2"], removed=["t1"])
+        self.assertEqual([t["name"] for t in event["added"]], ["Lead"])
         self.assertEqual(listeners(self.d.drums), 0)
 
-    def test_track_ids_follow_the_new_order(self):
-        self.d.song.tracks.insert(0, track("Lead"))
+    def test_a_removed_track_that_can_no_longer_be_compared_is_still_removed(self):
+        class Gone(type(self.d.drums)):
+            def __eq__(self, other):
+                raise RuntimeError("this object was deleted")
+
+        self.d.song.tracks.remove(self.d.drums)
+        self.d.drums.__class__ = Gone
         self.d.song.fire("tracks")
-        self.tick()
-        self.d.bass.set("mute", True)
-        self.assertFields(self.last("track"), track="t1", name="Bass")
-        self.d.macro.set("value", 0.9)
-        self.assertFields(self.last("param"), track="t1")
+        self.assertFields(self.last("tracks"), order=["t0"], removed=["t1"])
+        self.assertEqual(self.events("error"), [])
+        self.d.reverb.set("mute", True)  # the return comes after the deleted track: it kept its id
+        self.assertFields(self.last("track"), track="r0", name="Reverb")
+
+    def test_a_track_list_that_cannot_be_read_leaves_the_ids_as_they_were(self):
+        tracks, self.d.song.tracks = self.d.song.tracks, None
+        self.d.song.fire("tracks")
+        self.assertFields(self.last("error"), where="tick")
+        self.d.song.tracks = tracks
+        self.d.drums.set("mute", True)
+        self.assertFields(self.last("track"), track="t1", name="Drums")
+
+    def test_a_note_dump_that_was_due_for_a_removed_track_is_dropped(self):
+        self.set("NOTES_QUIET_S", 5)
+        self.d.drums.clip_slots[0].clip = clip("Beat", [(36, 0.0, 0.25, 100.0)])
+        self.d.drums.clip_slots[0].set("has_clip", True)
+        self.remove(self.d.drums)
+        self.clock.now += 10
+        self.assertEqual(self.events("notes"), [])
+        self.assertEqual(self.events("error"), [])
+
+    def test_a_device_change_on_a_track_removed_in_the_same_tick_is_skipped(self):
+        self.d.drums.fire("devices")
+        self.remove(self.d.drums)
+        self.assertEqual(self.events("devices"), [])
+        self.assertEqual(self.events("error"), [])
+
+    def test_a_new_scene_in_the_same_tick_covers_the_new_track(self):
+        lead = track("Lead", [slot(), slot(), slot(clip("Lead C"))])
+        self.d.song.tracks.append(lead)
+        self.d.song.fire("tracks")
+        self.d.song.scenes.append(scene("C"))
+        self.d.song.fire("scenes")
+        self.assertEqual([e["e"] for e in self.events()][-2:], ["tracks", "scenes"])
+        self.assertEqual(self.last("scenes")["clips"]["t2"]["2"]["name"], "Lead C")
+        self.assertEqual(lead.clip_slots[2].count(), 1)  # watched once, though bound twice
 
     def test_a_new_return_track_gives_a_new_snapshot(self):
         self.d.song.return_tracks.append(track("Delay"))
         self.d.song.fire("return_tracks")
         self.assertEqual([t["id"] for t in self.last("snapshot")["tracks"]], ["t0", "t1", "r0", "r1", "master"])
+        self.assertEqual(self.events("tracks"), [])
 
-    def test_several_changes_in_one_tick_give_one_snapshot(self):
+    def test_a_new_snapshot_keeps_the_ids_and_lists_the_tracks_in_their_order(self):
+        self.add(track("Lead"), at=0)
+        self.d.song.return_tracks.insert(0, track("Delay"))
+        self.d.song.fire("return_tracks")
+        tracks = self.last("snapshot")["tracks"]
+        self.assertEqual([t["id"] for t in tracks], ["t2", "t0", "t1", "r1", "r0", "master"])
+        self.assertEqual([t["name"] for t in tracks], ["Lead", "Bass", "Drums", "Delay", "Reverb", "Master"])
+        self.d.bass.set("mute", True)
+        self.assertFields(self.last("track"), track="t0", name="Bass")
+
+    def test_nothing_is_watched_twice_after_a_new_snapshot(self):
+        before = listeners(self.d.song)
+        delay = track("Delay")
+        self.d.song.return_tracks.append(delay)
+        self.d.song.fire("return_tracks")
+        self.tick()
+        self.assertEqual(listeners(self.d.song), before + listeners(delay))
+        self.assertEqual(self.last("snapshot")["listeners"], listeners(self.d.song))
+        self.d.macro.set("value", 0.9)
+        self.assertEqual(len(self.events("param")), 1)
+
+    def test_a_track_and_a_return_in_one_tick_give_one_snapshot_and_nothing_else(self):
         self.d.song.tracks.append(track("Lead"))
         self.d.song.fire("tracks")
         self.d.song.return_tracks.append(track("Delay"))
         self.d.song.fire("return_tracks")
         self.assertEqual(len(self.events("snapshot")), 2)
+        self.assertEqual(self.events("tracks"), [])
+        self.assertEqual([t["id"] for t in self.last("snapshot")["tracks"]], ["t0", "t1", "t2", "r0", "r1", "master"])
 
 
 class SetNameTest(DemoCase):
