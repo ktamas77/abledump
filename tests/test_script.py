@@ -1,6 +1,7 @@
 """The remote script on a fake set: what it logs, and which listeners it keeps."""
 
 import os
+import re
 import unittest
 
 from support import (
@@ -627,9 +628,11 @@ class StreamedScriptTest(Case):
 
 
 class ReleaseTest(unittest.TestCase):
-    def test_the_changelog_has_an_entry_for_the_version(self):
+    def test_the_newest_changelog_entry_is_the_version(self):
+        # CI releases __version__ with this entry as the release notes
         with open(os.path.join(ROOT, "CHANGELOG.md")) as f:
-            self.assertIn("## [%s]" % abledump.__version__, f.read())
+            newest = re.search(r"^## \[(\d[^\]]*)\]", f.read(), re.M)
+        self.assertEqual(newest and newest.group(1), abledump.__version__)
 
 
 if __name__ == "__main__":
