@@ -85,7 +85,8 @@ From then on every set you open gets its own log: `~/abledump/<date>-<time> <set
 - **A crash.** The log has no `end` line. The file is written every 100 ms, so at most the last
   tick is missing.
 
-Developed and tested on Live 12.4 on macOS. Live 11 and Windows have not been tried.
+Developed and tested on Live 12.4 on macOS. On Windows the tests pass, but the script has not been
+run in Live there. Live 11 has not been tried.
 
 ## Stream it to another machine
 
