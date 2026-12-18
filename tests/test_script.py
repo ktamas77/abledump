@@ -1,0 +1,636 @@
+"""The remote script on a fake set: what it logs, and which listeners it keeps."""
+
+import os
+import unittest
+
+from support import (
+    ROOT,
+    Case,
+    Deaf,
+    abledump,
+    audio_clip,
+    chain,
+    clip,
+    demo,
+    device,
+    forwarded,
+    listeners,
+    param,
+    scene,
+    slot,
+    song,
+    track,
+)
+
+
+class DemoCase(Case):
+    """Starts the script on the demo set: self.d has the set's parts by name."""
+
+    config = {}
+
+    def setUp(self):
+        super().setUp()
+        self.d = demo()
+        self.start(self.d.song, **self.config)
+
+
+class StartTest(DemoCase):
+    def test_the_log_starts_with_a_session_line_and_a_snapshot(self):
+        self.assertEqual([e["e"] for e in self.events()], ["session", "snapshot"])
+
+    def test_the_session_line_says_who_wrote_the_log_and_for_which_set(self):
+        self.assertFields(
+            self.last("session"),
+            version=abledump.__version__,
+            live="12.4.17",
+            set="demo",
+            path="/sets/demo.als",
+            config={"host": None, "port": 9100, "params": True},
+        )
+
+    def test_the_file_is_named_after_the_start_time_and_the_set(self):
+        name = self.clock.strftime("%Y%m%d-%H%M%S") + " demo.jsonl"
+        self.assertEqual(self.script._log.path, os.path.join(self.home, name))
+
+    def test_live_shows_where_the_log_is(self):
+        self.assertIn(self.script._log.path, self.script.messages[-1])
+
+    def test_the_snapshot_lists_tracks_returns_and_master_in_order(self):
+        snapshot = self.last("snapshot")
+        self.assertEqual([t["id"] for t in snapshot["tracks"]], ["t0", "t1", "r0", "master"])
+        self.assertEqual([t["name"] for t in snapshot["tracks"]], ["Bass", "Drums", "Reverb", "Master"])
+        self.assertEqual(snapshot["scenes"], ["A", "B"])
+        self.assertEqual(snapshot["tempo"], 120.0)
+        self.assertEqual(snapshot["song"], {"is_playing": False})
+
+    def test_the_snapshot_has_each_clip_by_slot(self):
+        bass, drums = self.last("snapshot")["tracks"][:2]
+        self.assertEqual(list(bass["clips"]), ["0"])
+        self.assertFields(bass["clips"]["0"], track="t0", slot=0, name="Bass A", is_midi_clip=True, length=4.0)
+        self.assertEqual(drums["clips"], {})
+
+    def test_the_snapshot_has_the_device_tree_with_parameter_ranges(self):
+        rack = self.last("snapshot")["tracks"][0]["devices"][0]
+        self.assertFields(rack, device="0", name="Rack", **{"class": "Rack"})
+        self.assertEqual(rack["params"], [["Macro 1", 0.5, 0.0, 1.0], ["Cutoff", 0.5, 0.0, 1.0]])
+        inner = rack["chains"][0]["devices"][0]
+        self.assertEqual(rack["chains"][0]["name"], "Chain")
+        self.assertFields(inner, device="0/0/0", name="Operator", params=[["Decay", 0.5, 0.0, 1.0]])
+
+    def test_the_snapshot_has_the_mixer_with_its_sends(self):
+        mixer = self.last("snapshot")["tracks"][0]["mixer"]
+        self.assertEqual(mixer, [["Volume", 0.85, 0.0, 1.0], ["Pan", 0.5, 0.0, 1.0], ["A Reverb", 0.0, 0.0, 1.0]])
+
+    def test_the_snapshot_counts_the_listeners_it_attached(self):
+        self.assertEqual(self.last("snapshot")["listeners"], listeners(self.d.song))
+        self.assertGreaterEqual(self.last("snapshot")["bind_ms"], 0)
+
+
+class StartOnOtherSetsTest(Case):
+    def test_an_unsaved_set_has_no_name_in_the_session_line_or_the_file(self):
+        self.start(song(name="", file_path=""))
+        self.assertFields(self.last("session"), set="", path="")
+        self.assertEqual(os.path.basename(self.script._log.path), self.clock.strftime("%Y%m%d-%H%M%S") + ".jsonl")
+
+    def test_a_broken_config_is_reported_and_the_logging_starts(self):
+        with open(os.path.join(self.home, "config.json"), "w") as f:
+            f.write("{nonsense")
+        self.start()
+        self.assertIn("config_error", self.last("session")["config"])
+        self.assertEqual(self.last("session")["config"]["params"], True)
+        self.assertEqual([e["e"] for e in self.events()], ["session", "snapshot"])
+
+    def test_an_empty_set_is_logged(self):
+        self.start(song(scenes=()))
+        self.assertEqual([t["id"] for t in self.last("snapshot")["tracks"]], ["master"])
+        self.assertEqual(self.last("snapshot")["scenes"], [])
+
+
+class EventTest(DemoCase):
+    def test_each_event_has_the_time_and_the_song_position(self):
+        self.clock.now = 1_800_000_123.4567
+        self.d.song.current_song_time = 16.123456
+        self.d.song.set("is_playing", True)
+        self.assertFields(self.last("song"), t=1_800_000_123.457, beat=16.1235)
+
+    def test_events_are_numbered_without_gaps(self):
+        self.d.song.set("is_playing", True)
+        self.d.bass.set("mute", True)
+        self.d.macro.set("value", 0.9)
+        events = self.events()
+        self.assertEqual([e["seq"] for e in events], list(range(1, len(events) + 1)))
+
+
+class SongTest(DemoCase):
+    def test_a_transport_change_is_logged_at_once(self):
+        self.d.song.set("is_playing", True)
+        self.assertFields(self.last("song"), prop="is_playing", value=True)
+        self.d.song.set("session_record", True)
+        self.assertFields(self.last("song"), prop="session_record", value=True)
+
+    def test_tempo_is_logged_once_a_tick_with_its_last_value(self):
+        for tempo in (121.0, 122.5, 123.4567):
+            self.d.song.set("tempo", tempo)
+        self.assertEqual([e["value"] for e in self.events("song")], [123.457])
+
+    def test_the_selected_track_and_scene_are_logged(self):
+        self.d.song.view.set("selected_track", self.d.drums)
+        self.assertFields(self.last("select"), track="t1")
+        self.d.song.view.set("selected_track", self.d.reverb)
+        self.assertFields(self.last("select"), track="r0")
+        self.d.song.view.set("selected_scene", self.d.song.scenes[1])
+        self.assertFields(self.last("select"), scene=1)
+
+
+class TrackTest(DemoCase):
+    def test_a_clip_launch_is_logged_when_pressed_and_when_it_starts(self):
+        self.d.song.current_song_time = 14.67
+        self.d.bass.set("fired_slot_index", 0)
+        self.d.song.current_song_time = 16.0
+        self.d.bass.set("playing_slot_index", 0)
+        fired, playing = self.events("track")
+        self.assertFields(fired, track="t0", name="Bass", prop="fired_slot_index", value=0, clip="Bass A", beat=14.67)
+        self.assertFields(playing, track="t0", prop="playing_slot_index", value=0, clip="Bass A", beat=16.0)
+
+    def test_stopping_a_track_names_no_clip(self):
+        self.d.bass.set("fired_slot_index", -2)
+        self.d.bass.set("playing_slot_index", -2)
+        for event in self.events("track"):
+            self.assertEqual(event["value"], -2)
+            self.assertNotIn("clip", event)
+
+    def test_launching_an_empty_slot_has_no_clip_name(self):
+        self.d.bass.set("fired_slot_index", 1)
+        self.assertFields(self.last("track"), value=1, clip=None)
+
+    def test_mute_solo_arm_and_name_are_logged(self):
+        for prop, value in (("mute", True), ("solo", True), ("arm", True), ("name", "Sub")):
+            self.d.bass.set(prop, value)
+            self.assertFields(self.last("track"), track="t0", prop=prop, value=value)
+
+    def test_a_return_track_and_the_master_have_their_own_ids(self):
+        self.d.reverb.set("mute", True)
+        self.assertFields(self.last("track"), track="r0", name="Reverb", prop="mute")
+        self.d.song.master_track.set("name", "Main")
+        self.assertFields(self.last("track"), track="master", prop="name", value="Main")
+
+    def test_a_return_track_is_not_watched_for_arming_or_launches(self):
+        self.assertEqual(sorted(p for p in self.d.reverb.listeners if p != "devices"), ["mute", "name", "solo"])
+
+    def test_a_track_that_cannot_be_armed_is_not_watched_for_arming(self):
+        group = track("Group", can_be_armed=False)
+        self.d.song.tracks.append(group)
+        self.d.song.fire("tracks")
+        self.tick()
+        self.assertNotIn("arm", group.listeners)
+        self.assertIn("mute", group.listeners)
+
+
+class ParamTest(DemoCase):
+    def test_a_parameter_is_logged_once_a_tick_with_its_last_value(self):
+        for value in (0.1, 0.2, 0.33333333):
+            self.d.macro.set("value", value)
+        self.assertEqual(len(self.events("param")), 1)
+        self.assertFields(self.last("param"), track="t0", device="0", device_name="Rack", param="Macro 1", value=0.3333)
+
+    def test_it_is_logged_again_on_a_later_tick(self):
+        self.d.macro.set("value", 0.1)
+        self.tick()
+        self.d.macro.set("value", 0.2)
+        self.assertEqual([e["value"] for e in self.events("param")], [0.1, 0.2])
+
+    def test_a_parameter_that_follows_automation_is_not_logged(self):
+        self.d.automated.set("value", 0.7)
+        self.assertEqual(self.events("param"), [])
+
+    def test_a_device_in_a_rack_chain_has_a_path(self):
+        self.d.inner.set("value", 0.9)
+        self.assertFields(self.last("param"), device="0/0/0", device_name="Operator", param="Decay")
+
+    def test_volume_pan_and_sends_are_mixer_parameters(self):
+        mixer = self.d.bass.mixer_device
+        for parameter in (mixer.volume, mixer.panning, self.d.send):
+            parameter.set("value", 0.25)
+            self.assertFields(self.last("param"), track="t0", device="mixer", param=parameter.name, value=0.25)
+
+    def test_the_master_volume_is_logged(self):
+        self.d.song.master_track.mixer_device.volume.set("value", 0.5)
+        self.assertFields(self.last("param"), track="master", device="mixer", param="Volume")
+
+
+class ParamsTopTest(DemoCase):
+    config = {"params": "top"}
+
+    def test_devices_inside_racks_are_not_watched(self):
+        self.assertEqual((self.d.macro.count(), self.d.inner.count()), (1, 0))
+        operator = self.last("snapshot")["tracks"][0]["devices"][0]["chains"][0]["devices"][0]
+        self.assertEqual(operator["name"], "Operator")
+        self.assertNotIn("params", operator)
+
+
+class ParamsOffTest(DemoCase):
+    config = {"params": False}
+
+    def test_only_the_mixer_is_watched(self):
+        self.assertEqual((self.d.macro.count(), self.d.inner.count()), (0, 0))
+        self.assertEqual(self.d.bass.mixer_device.volume.count(), 1)
+        self.assertNotIn("params", self.last("snapshot")["tracks"][0]["devices"][0])
+
+
+class DeviceTest(DemoCase):
+    def test_an_added_device_is_logged_and_watched(self):
+        wet = param("Dry/Wet")
+        self.d.bass.devices.append(device("Reverb", [wet]))
+        self.d.bass.fire("devices")
+        self.assertFields(self.last("devices"), track="t0")
+        self.assertEqual([d["name"] for d in self.last("devices")["devices"]], ["Rack", "Reverb"])
+        wet.set("value", 0.25)
+        self.assertFields(self.last("param"), device="1", device_name="Reverb", value=0.25)
+
+    def test_the_devices_that_stay_are_not_watched_twice(self):
+        self.d.bass.devices.append(device("Reverb"))
+        self.d.bass.fire("devices")
+        self.tick()
+        self.assertEqual((self.d.macro.count(), self.d.inner.count(), self.d.rack.count()), (1, 1, 1))
+        self.d.macro.set("value", 0.9)
+        self.assertEqual(len(self.events("param")), 1)
+
+    def test_a_removed_device_is_no_longer_watched(self):
+        self.d.bass.devices.remove(self.d.rack)
+        self.d.bass.fire("devices")
+        self.assertEqual(self.last("devices")["devices"], [])
+        self.assertEqual(listeners(self.d.rack), 0)
+
+    def test_a_device_added_inside_a_rack_chain_is_logged_with_its_path(self):
+        gain = param("Gain")
+        self.d.chain.devices.append(device("Utility", [gain]))
+        self.d.chain.fire("devices")
+        tree = self.last("devices")["devices"]
+        self.assertEqual([d["device"] for d in tree[0]["chains"][0]["devices"]], ["0/0/0", "0/0/1"])
+        gain.set("value", 0.1)
+        self.assertFields(self.last("param"), device="0/0/1", device_name="Utility")
+
+    def test_a_new_chain_in_a_rack_is_logged(self):
+        self.d.rack.chains.append(chain("Second", [device("Simpler")]))
+        self.d.rack.fire("chains")
+        chains = self.last("devices")["devices"][0]["chains"]
+        self.assertEqual([c["name"] for c in chains], ["Chain", "Second"])
+        self.assertEqual(chains[1]["devices"][0]["device"], "0/1/0")
+
+    def test_another_tracks_devices_are_left_alone(self):
+        self.d.drums.devices.append(device("Drum Rack", chains=[]))
+        self.d.drums.fire("devices")
+        self.assertEqual([e["track"] for e in self.events("devices")], ["t1"])
+        self.assertEqual(self.d.macro.count(), 1)
+
+
+class ClipTest(DemoCase):
+    def add(self, track_, index, new):
+        track_.clip_slots[index].clip = new
+        track_.clip_slots[index].set("has_clip", True)
+        return new
+
+    def test_a_new_midi_clip_is_logged_with_its_notes(self):
+        self.add(self.d.drums, 0, clip("Beat", [(36, 0.0, 0.25, 100.0), (38, 1.0, 0.25, 90.0)]))
+        self.assertFields(self.last("clip_added"), track="t1", slot=0, name="Beat", is_midi_clip=True, loop_end=4.0)
+        self.assertFields(
+            self.last("notes"),
+            track="t1",
+            slot=0,
+            clip="Beat",
+            notes=[[36, 0.0, 0.25, 100, False], [38, 1.0, 0.25, 90, False]],
+        )
+
+    def test_note_times_and_velocities_are_rounded(self):
+        self.add(self.d.drums, 0, clip("Beat", [(60, 0.33333333, 0.12345678, 99.6)]))
+        self.assertEqual(self.last("notes")["notes"], [[60, 0.3333, 0.1235, 100, False]])
+
+    def test_a_recording_clip_is_marked_and_its_notes_come_when_it_ends(self):
+        take = self.add(self.d.drums, 0, clip("", [(60, 0.0, 0.5, 100.0)], is_recording=True))
+        self.assertFields(self.last("clip_added"), track="t1", slot=0, is_recording=True)
+        take.notes.append((64, 1.0, 0.25, 90.0))
+        take.set("is_recording", False)
+        self.assertFields(self.last("clip"), track="t1", slot=0, is_recording=False)
+        self.assertEqual(self.last("notes")["notes"], [[60, 0.0, 0.5, 100, False], [64, 1.0, 0.25, 90, False]])
+
+    def test_notes_are_dumped_once_they_have_been_quiet_for_a_while(self):
+        self.set("NOTES_QUIET_S", 1.0)
+        take = self.add(self.d.drums, 0, clip("take"))
+        self.assertEqual(self.events("notes"), [])  # too early
+        self.clock.now += 0.6
+        take.notes.append((60, 0.0, 0.5, 100.0))
+        take.fire("notes")  # an edit: the wait starts again
+        self.clock.now += 0.6
+        self.assertEqual(self.events("notes"), [])
+        self.clock.now += 0.5
+        self.assertEqual([len(e["notes"]) for e in self.events("notes")], [1])
+        self.clock.now += 5
+        self.assertEqual(len(self.events("notes")), 1)  # and only once
+
+    def test_editing_an_existing_clip_dumps_its_notes(self):
+        self.d.bass_clip.notes.append((48, 2.0, 0.5, 80.0))
+        self.d.bass_clip.fire("notes")
+        self.assertFields(self.last("notes"), track="t0", slot=0, clip="Bass A")
+        self.assertEqual(len(self.last("notes")["notes"]), 2)
+
+    def test_a_clip_deleted_before_its_notes_are_dumped_logs_no_notes_and_no_error(self):
+        self.set("NOTES_QUIET_S", 1.0)
+        take = self.add(self.d.drums, 0, clip("take"))
+        take.get_notes_extended = lambda *args: 1 / 0  # as a deleted clip: it cannot be read any more
+        self.d.drums.clip_slots[0].set("has_clip", False)
+        self.clock.now += 5
+        self.assertEqual(self.events()[-1]["e"], "clip_removed")
+        self.assertEqual(self.events("notes") + self.events("error"), [])
+
+    def test_a_removed_clip_is_logged_and_no_longer_watched(self):
+        self.d.bass.clip_slots[0].set("has_clip", False)
+        self.assertFields(self.last("clip_removed"), track="t0", slot=0)
+        self.assertEqual(self.d.bass_clip.count(), 0)
+        self.assertEqual(self.d.bass.clip_slots[0].count(), 1)  # the slot still is: a clip may come back
+
+    def test_a_clip_change_is_logged_once_a_tick_with_the_new_values(self):
+        self.d.bass_clip.set("loop_end", 8.0)
+        self.d.bass_clip.set("name", "Bass B")
+        self.d.bass_clip.set("muted", True)
+        self.assertEqual(len(self.events("clip")), 1)
+        self.assertFields(self.last("clip"), track="t0", slot=0, loop_end=8.0, name="Bass B", muted=True)
+
+    def test_an_audio_clip_has_its_file_and_no_notes(self):
+        audio = self.add(self.d.drums, 1, audio_clip("Vox"))
+        self.assertFields(
+            self.last("clip_added"), track="t1", slot=1, is_midi_clip=False, file_path="/audio/take.wav", gain=0.4
+        )
+        self.assertEqual(self.events("notes"), [])
+        self.assertNotIn("notes", audio.listeners)
+
+    def test_an_audio_clips_gain_pitch_and_warp_are_logged(self):
+        audio = self.add(self.d.drums, 1, audio_clip("Vox"))
+        audio.set("gain", 0.7)
+        audio.set("pitch_coarse", -2)
+        self.assertFields(self.last("clip"), gain=0.7, pitch_coarse=-2, warping=True)
+
+    def test_a_midi_clip_is_not_watched_for_audio_properties(self):
+        self.assertNotIn("gain", self.d.bass_clip.listeners)
+
+    def test_a_clip_that_replaces_another_is_watched_once(self):
+        self.d.bass.clip_slots[0].set("has_clip", False)
+        new = self.add(self.d.bass, 0, clip("Bass C"))
+        new.set("name", "Bass D")
+        self.assertEqual(len(self.events("clip")), 1)
+
+
+class SceneTest(DemoCase):
+    def add_scene(self, name):
+        self.d.song.scenes.append(scene(name))
+        for track_ in (self.d.bass, self.d.drums):
+            track_.clip_slots.append(slot())
+        self.d.song.fire("scenes")
+
+    def test_a_scene_launch_is_logged(self):
+        self.d.song.scenes[1].set("is_triggered", True)
+        self.assertFields(self.last("scene"), scene=1, name="B", triggered=True)
+        self.d.song.scenes[1].set("is_triggered", False)
+        self.assertFields(self.last("scene"), scene=1, triggered=False)
+
+    def test_a_new_scene_logs_the_scene_names_and_the_clip_grid(self):
+        self.add_scene("C")
+        scenes = self.last("scenes")
+        self.assertEqual(scenes["scenes"], ["A", "B", "C"])
+        self.assertEqual(list(scenes["clips"]), ["t0", "t1"])  # tracks with slots: no returns, no master
+        self.assertEqual(scenes["clips"]["t0"]["0"]["name"], "Bass A")
+
+    def test_the_new_scene_and_its_slots_are_watched(self):
+        self.add_scene("C")
+        self.tick()
+        self.d.bass.clip_slots[2].clip = clip("Bass C")
+        self.d.bass.clip_slots[2].set("has_clip", True)
+        self.assertFields(self.last("clip_added"), track="t0", slot=2, name="Bass C")
+        self.d.song.scenes[2].set("is_triggered", True)
+        self.assertFields(self.last("scene"), scene=2, name="C")
+
+    def test_the_scenes_and_clips_that_stay_are_not_watched_twice(self):
+        self.add_scene("C")
+        self.tick()
+        self.assertEqual(self.d.song.scenes[0].count(), 1)
+        self.assertEqual(self.d.bass.clip_slots[0].count(), 1)
+        self.d.bass_clip.set("name", "Bass B")
+        self.assertEqual(len(self.events("clip")), 1)
+
+    def test_a_removed_scene_is_no_longer_watched(self):
+        gone = self.d.song.scenes.pop()
+        for track_ in (self.d.bass, self.d.drums):
+            track_.clip_slots.pop()
+        self.d.song.fire("scenes")
+        self.assertEqual(self.last("scenes")["scenes"], ["A"])
+        self.assertEqual(gone.count(), 0)
+
+
+class TracksChangedTest(DemoCase):
+    def test_an_added_track_gives_a_new_snapshot(self):
+        self.d.song.tracks.append(track("Lead"))
+        self.d.song.fire("tracks")
+        snapshots = self.events("snapshot")
+        self.assertEqual(len(snapshots), 2)
+        self.assertEqual([t["name"] for t in snapshots[-1]["tracks"]], ["Bass", "Drums", "Lead", "Reverb", "Master"])
+
+    def test_nothing_is_watched_twice_after_it(self):
+        before = listeners(self.d.song)
+        lead = track("Lead")
+        self.d.song.tracks.append(lead)
+        self.d.song.fire("tracks")
+        self.tick()
+        self.assertEqual(listeners(self.d.song), before + listeners(lead))
+        self.assertEqual(self.last("snapshot")["listeners"], listeners(self.d.song))
+        self.d.macro.set("value", 0.9)
+        self.assertEqual(len(self.events("param")), 1)
+
+    def test_a_removed_track_is_no_longer_watched(self):
+        self.d.song.tracks.remove(self.d.drums)
+        self.d.song.fire("tracks")
+        self.assertEqual([t["name"] for t in self.last("snapshot")["tracks"]], ["Bass", "Reverb", "Master"])
+        self.assertEqual(listeners(self.d.drums), 0)
+
+    def test_track_ids_follow_the_new_order(self):
+        self.d.song.tracks.insert(0, track("Lead"))
+        self.d.song.fire("tracks")
+        self.tick()
+        self.d.bass.set("mute", True)
+        self.assertFields(self.last("track"), track="t1", name="Bass")
+        self.d.macro.set("value", 0.9)
+        self.assertFields(self.last("param"), track="t1")
+
+    def test_a_new_return_track_gives_a_new_snapshot(self):
+        self.d.song.return_tracks.append(track("Delay"))
+        self.d.song.fire("return_tracks")
+        self.assertEqual([t["id"] for t in self.last("snapshot")["tracks"]], ["t0", "t1", "r0", "r1", "master"])
+
+    def test_several_changes_in_one_tick_give_one_snapshot(self):
+        self.d.song.tracks.append(track("Lead"))
+        self.d.song.fire("tracks")
+        self.d.song.return_tracks.append(track("Delay"))
+        self.d.song.fire("return_tracks")
+        self.assertEqual(len(self.events("snapshot")), 2)
+
+
+class SetNameTest(DemoCase):
+    def save_as(self, name):
+        self.d.song.name, self.d.song.file_path = name, "/sets/%s.als" % name
+
+    def test_a_set_saved_under_a_new_name_is_logged_once(self):
+        self.save_as("demo 2")
+        self.tick()
+        self.assertEqual(len(self.events("set")), 1)
+        self.assertFields(self.last("set"), name="demo 2", path="/sets/demo 2.als")
+
+    def test_a_name_that_stays_is_not_logged(self):
+        self.tick()
+        self.assertEqual(self.events("set"), [])
+
+    def test_the_file_is_renamed_at_the_end_to_the_name_the_set_has_then(self):
+        started_as = self.script._log.path
+        self.save_as("demo 2")
+        self.script.disconnect()
+        stamp = self.clock.strftime("%Y%m%d-%H%M%S")
+        self.assertEqual(os.listdir(self.home), [stamp + " demo 2.jsonl"])
+        self.assertNotEqual(self.script._log.path, started_as)
+        self.assertEqual([e["e"] for e in self.events()][-2:], ["set", "end"])  # a save just before quitting
+
+    def test_the_file_keeps_its_name_when_the_set_keeps_its(self):
+        started_as = self.script._log.path
+        self.script.disconnect()
+        self.assertEqual(self.script._log.path, started_as)
+        self.assertTrue(os.path.exists(started_as))
+
+    def test_a_name_that_cannot_be_read_is_not_logged(self):
+        del self.d.song.name
+        self.tick()
+        self.assertEqual(self.events("set") + self.events("error"), [])
+
+    def test_a_rename_that_fails_leaves_the_log_where_it_was(self):
+        started_as = self.script._log.path
+        self.save_as("demo 2")
+        os.mkdir(os.path.join(self.home, self.clock.strftime("%Y%m%d-%H%M%S") + " demo 2.jsonl"))
+        self.script.disconnect()
+        self.assertTrue(os.path.isfile(started_as))
+        self.assertEqual(self.script._log.path, started_as)
+
+
+class UnsavedSetTest(Case):
+    def test_a_first_save_is_logged_and_names_the_file(self):
+        unsaved = song(name="", file_path="")
+        self.start(unsaved)
+        unsaved.name, unsaved.file_path = "first", "/sets/first.als"
+        self.assertFields(self.last("set"), name="first", path="/sets/first.als")
+        self.script.disconnect()
+        self.assertEqual(os.listdir(self.home), [self.clock.strftime("%Y%m%d-%H%M%S") + " first.jsonl"])
+
+
+class ErrorTest(DemoCase):
+    def test_a_listener_that_fails_becomes_an_error_event_and_the_logging_goes_on(self):
+        self.d.bass.set("fired_slot_index", 7)  # there is no slot 7
+        error = self.last("error")
+        self.assertEqual(error["where"], "fired_slot_index")
+        self.assertIn("IndexError", error["msg"])
+        self.d.bass.set("mute", True)
+        self.assertFields(self.last("track"), prop="mute", value=True)
+
+    def test_a_note_dump_that_fails_becomes_an_error_event(self):
+        self.d.bass_clip.get_notes_extended = lambda *args: 1 / 0
+        self.d.bass_clip.fire("notes")
+        self.assertFields(self.last("error"), where="notes")
+        self.assertIn("ZeroDivisionError", self.last("error")["msg"])
+
+    def test_a_parameter_that_fails_becomes_an_error_event(self):
+        del self.d.macro.name
+        self.d.macro.set("value", 0.9)
+        self.assertFields(self.last("error"), where="pending")
+        self.d.inner.set("value", 0.1)
+        self.assertFields(self.last("param"), param="Decay")
+
+    def test_a_rebind_that_fails_becomes_an_error_event(self):
+        self.d.song.scenes = None  # cannot be listed
+        self.d.song.fire("scenes")
+        self.assertFields(self.last("error"), where="tick")
+        self.d.bass.set("mute", True)
+        self.assertFields(self.last("track"), prop="mute")
+
+
+class NoListenerTest(Case):
+    def test_a_property_without_a_listener_becomes_an_error_event(self):
+        deaf = Deaf(name="C", is_triggered=False)
+        self.start(song(scenes=("A",), tracks=[track("Bass")]))
+        self.song.scenes.append(deaf)
+        self.song.fire("scenes")
+        self.assertFields(self.last("error"), where="watch is_triggered")
+        self.assertEqual(self.last("scenes")["scenes"], ["A", "C"])
+        self.song.scenes[0].set("is_triggered", True)
+        self.assertFields(self.last("scene"), scene=0, name="A")
+
+
+class MidiTest(DemoCase):
+    def test_every_note_on_the_input_port_is_asked_for_without_taking_it_from_the_track(self):
+        self.script.build_midi_map(11)
+        self.assertEqual(len(forwarded), 16 * 128)
+        self.assertEqual(
+            set(forwarded), {(7, 11, channel, note, False) for channel in range(16) for note in range(128)}
+        )
+
+    def test_note_on_and_note_off_are_logged(self):
+        self.script.receive_midi_chunk([(0x91, 60, 100), (0x81, 60, 64)])
+        on, off = self.events("midi")
+        self.assertFields(on, channel=1, note=60, velocity=100)
+        self.assertFields(off, channel=1, note=60, velocity=0)
+
+    def test_a_single_message_is_logged(self):
+        self.script.receive_midi((0x90, 36, 127))
+        self.assertFields(self.last("midi"), channel=0, note=36, velocity=127)
+
+    def test_a_message_that_is_too_short_becomes_an_error_event(self):
+        self.script.receive_midi_chunk([(0x90,), (0x90, 36, 127)])
+        self.assertFields(self.last("error"), where="midi")
+        self.assertFields(self.last("midi"), note=36)
+
+
+class EndTest(DemoCase):
+    def test_disconnect_removes_every_listener(self):
+        self.assertGreater(listeners(self.d.song), 0)
+        self.script.disconnect()
+        self.assertEqual(listeners(self.d.song), 0)
+
+    def test_the_log_ends_with_an_end_line_and_is_closed(self):
+        self.script.disconnect()
+        self.assertEqual(self.events()[-1]["e"], "end")
+        self.assertTrue(self.script._log.file.closed)
+
+    def test_listeners_added_after_the_start_are_removed_too(self):
+        new = clip("Beat")
+        self.d.drums.clip_slots[0].clip = new
+        self.d.drums.clip_slots[0].set("has_clip", True)
+        lead = track("Lead", devices=[device("Synth", [param("Cutoff")])])
+        self.d.song.tracks.append(lead)
+        self.d.song.fire("tracks")
+        self.tick()
+        self.script.disconnect()
+        self.assertEqual(listeners(self.d.song), 0)
+
+
+class StreamedScriptTest(Case):
+    def test_with_a_host_in_the_config_the_log_is_streamed(self):
+        client = self.client(half_close=True)
+        d = demo()
+        self.start(d.song, host="127.0.0.1", port=client.port)
+        d.song.set("is_playing", True)
+        size = self.script._log.size
+        with open(self.script._log.path, "rb") as f:
+            self.assertEqual(client.read(self.tick, size), f.read())
+        self.assertTrue(client.data.startswith(b'{"seq":1,'))
+
+
+class ReleaseTest(unittest.TestCase):
+    def test_the_changelog_has_an_entry_for_the_version(self):
+        with open(os.path.join(ROOT, "CHANGELOG.md")) as f:
+            self.assertIn("## [%s]" % abledump.__version__, f.read())
+
+
+if __name__ == "__main__":
+    unittest.main()

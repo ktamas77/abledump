@@ -2,6 +2,7 @@
 # Link the remote script into Live's User Library. macOS only.
 # The library's place is read from the newest Live preferences, as it can be moved (iCloud, another disk).
 set -e
+# shellcheck disable=SC2012 # ls -t picks the newest Live version; these names have no odd characters
 cfg=$(ls -t "$HOME/Library/Preferences/Ableton"/Live\ */Library.cfg | head -1)
 lib=$(grep -a -A1 'ProjectName Value="User Library"' "$cfg" | sed -n 's/.*ProjectPath Value="\([^"]*\)".*/\1/p')
 dest="${lib:-$HOME/Music/Ableton}/User Library/Remote Scripts"

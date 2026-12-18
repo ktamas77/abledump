@@ -1,0 +1,10 @@
+[tool.ruff]
+line-length = 120
+target-version = "py311"  # the Python that Live 12 embeds
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "B", "I", "UP"]
+ignore = [
+    "E731",   # short closures are given names on purpose
+    "UP031",  # % formatting is fine here
+]

@@ -6,6 +6,7 @@ It listens to the Live Object Model, so it sees an action whatever caused it
 same file is also streamed over TCP: the file is the buffer, and every new
 connection gets it again from the first line.
 """
+
 import json
 import os
 import select
@@ -15,22 +16,33 @@ import time
 import Live
 from ableton.v2.control_surface import ControlSurface
 
-__version__ = "0.2.0"  # also in CHANGELOG.md
+__version__ = "0.2.1"  # also in CHANGELOG.md
 
 HOME = os.path.expanduser("~/abledump")
 DEFAULTS = {
-    "host": None,    # IP of the machine that collects the stream. An IP: a name would block Live on DNS.
+    "host": None,  # IP of the machine that collects the stream. An IP: a name would block Live on DNS.
     "port": 9100,
     "params": True,  # True: every device parameter. "top": not inside rack chains. False: mixer only.
 }
-RETRY_S = 3          # seconds between connection attempts
+RETRY_S = 3  # seconds between connection attempts
 NOTES_QUIET_S = 1.0  # a clip's notes are dumped once they have not changed for this long
 
 # Changes of these are logged the moment they happen.
 SONG_PROPS = (
-    "is_playing", "record_mode", "session_record", "overdub", "arrangement_overdub", "back_to_arranger",
-    "metronome", "loop", "signature_numerator", "signature_denominator", "clip_trigger_quantization",
-    "root_note", "scale_name", "groove_amount",
+    "is_playing",
+    "record_mode",
+    "session_record",
+    "overdub",
+    "arrangement_overdub",
+    "back_to_arranger",
+    "metronome",
+    "loop",
+    "signature_numerator",
+    "signature_denominator",
+    "clip_trigger_quantization",
+    "root_note",
+    "scale_name",
+    "groove_amount",
 )
 TRACK_PROPS = {  # by kind of track: t = track, r = return, m = master
     "t": ("name", "mute", "solo", "arm", "fired_slot_index", "playing_slot_index"),
@@ -81,7 +93,7 @@ class Log:
         self.seq = 0
         self.addr = (host, port) if host else None
         self.sock = None
-        self.sent = 0                 # bytes of the file that the current connection has got
+        self.sent = 0  # bytes of the file that the current connection has got
         self.retry_at = 0.0
 
     def write(self, event):
@@ -106,10 +118,13 @@ class Log:
                 if hasattr(socket, "SO_NOSIGPIPE"):  # writing to a closed peer must not signal Live
                     self.sock.setsockopt(socket.SOL_SOCKET, socket.SO_NOSIGPIPE, 1)
                 self.sock.connect_ex(self.addr)
+            error = self.sock.getsockopt(socket.SOL_SOCKET, socket.SO_ERROR)
+            if error:  # refused, reset, broken pipe: where every system reports a dead connection
+                raise OSError(error, os.strerror(error))
             readable, writable, _ = select.select([self.sock], [self.sock], [], 0)
             if readable:
-                # Raises if the connection is dead. An empty read is not that: it only says that the
-                # client will send nothing, and `nc` started without a terminal says so at once.
+                # Drop what the client sends. An empty read is no hang-up: it only says that the client
+                # will send nothing, and `nc` started without a terminal says so at once.
                 self.sock.recv(4096)
             if writable and self.sent < self.size:
                 with open(self.path, "rb") as f:
@@ -131,10 +146,10 @@ class Abledump(ControlSurface):
     def __init__(self, c_instance):
         super().__init__(c_instance)
         self._song = c_instance.song()
-        self._subs = {}       # group -> [(object, property, callback)]: the LOM listeners we added
-        self._tracks = {}     # track id -> track. Ids: t0.. tracks, r0.. returns, master
-        self._dirty = set()   # what to bind again on the next tick: "all", "scenes" or a track id
-        self._pending = {}    # events of chatty properties, held back so each is logged once per tick
+        self._subs = {}  # group -> [(object, property, callback)]: the LOM listeners we added
+        self._tracks = {}  # track id -> track. Ids: t0.. tracks, r0.. returns, master
+        self._dirty = set()  # what to bind again on the next tick: "all", "scenes" or a track id
+        self._pending = {}  # events of chatty properties, held back so each is logged once per tick
         self._notes_due = {}  # (track id, slot) -> (time, clip): clips whose notes are to be dumped
         os.makedirs(HOME, exist_ok=True)
         config = load_config(os.path.join(HOME, "config.json"))
@@ -143,9 +158,15 @@ class Abledump(ControlSurface):
         self._stamp = time.strftime("%Y%m%d-%H%M%S")
         self._log = Log(log_path(self._stamp, self._set[0]), config["host"], config["port"])
         app = Live.Application.get_application()
-        self.emit("session", version=__version__, started=time.strftime("%Y-%m-%dT%H:%M:%S%z"),
-                  live="%d.%d.%d" % (app.get_major_version(), app.get_minor_version(), app.get_bugfix_version()),
-                  set=self._set[0], path=self._set[1], config=config)
+        self.emit(
+            "session",
+            version=__version__,
+            started=time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+            live="%d.%d.%d" % (app.get_major_version(), app.get_minor_version(), app.get_bugfix_version()),
+            set=self._set[0],
+            path=self._set[1],
+            config=config,
+        )
         self._try("bind", self._bind_all)
         self.show_message("abledump: logging to " + self._log.path)
 
@@ -164,8 +185,14 @@ class Abledump(ControlSurface):
         super().disconnect()
 
     def emit(self, event, **fields):
-        self._log.write({"t": round(time.time(), 3), "beat": round(get(self._song, "current_song_time", 0.0), 4),
-                         "e": event, **fields})
+        self._log.write(
+            {
+                "t": round(time.time(), 3),
+                "beat": round(get(self._song, "current_song_time", 0.0), 4),
+                "e": event,
+                **fields,
+            }
+        )
 
     def _check_set(self):
         """Log the set's name when it changes. Polled every tick: saving a set restarts nothing."""
@@ -185,8 +212,10 @@ class Abledump(ControlSurface):
 
     def _watch(self, group, obj, prop, fn):
         """Call fn when obj.prop changes. The listener is filed under group, for _unwatch."""
+
         def callback():
             self._try(prop, fn)
+
         try:
             getattr(obj, "add_%s_listener" % prop)(callback)
             self._subs.setdefault(group, []).append((obj, prop, callback))
@@ -220,19 +249,34 @@ class Abledump(ControlSurface):
         for prop in ("tracks", "return_tracks"):
             self._watch("song", song, prop, lambda: self._dirty.add("all"))
         self._watch("song", song, "scenes", lambda: self._dirty.add("scenes"))
-        self._watch("song", song.view, "selected_track",
-                    lambda: self.emit("select", track=self._track_id(song.view.selected_track)))
-        self._watch("song", song.view, "selected_scene",
-                    lambda: self.emit("select", scene=list(song.scenes).index(song.view.selected_scene)))
-        self._tracks = dict([("t%d" % i, t) for i, t in enumerate(song.tracks)]
-                            + [("r%d" % i, t) for i, t in enumerate(song.return_tracks)]
-                            + [("master", song.master_track)])
+        self._watch(
+            "song",
+            song.view,
+            "selected_track",
+            lambda: self.emit("select", track=self._track_id(song.view.selected_track)),
+        )
+        self._watch(
+            "song",
+            song.view,
+            "selected_scene",
+            lambda: self.emit("select", scene=list(song.scenes).index(song.view.selected_scene)),
+        )
+        self._tracks = dict(
+            [("t%d" % i, t) for i, t in enumerate(song.tracks)]
+            + [("r%d" % i, t) for i, t in enumerate(song.return_tracks)]
+            + [("master", song.master_track)]
+        )
         # ponytail: a track or return added or removed binds the whole set again (a hitch on big sets);
         # bind only the changed tracks if that ever shows in bind_ms.
-        self.emit("snapshot", tempo=song.tempo, song=props(song, SONG_PROPS), scenes=self._bind_scenes(),
-                  tracks=[self._bind_track(tid) for tid in self._tracks],
-                  listeners=sum(len(subs) for subs in self._subs.values()),
-                  bind_ms=round((time.time() - started) * 1000))
+        self.emit(
+            "snapshot",
+            tempo=song.tempo,
+            song=props(song, SONG_PROPS),
+            scenes=self._bind_scenes(),
+            tracks=[self._bind_track(tid) for tid in self._tracks],
+            listeners=sum(len(subs) for subs in self._subs.values()),
+            bind_ms=round((time.time() - started) * 1000),
+        )
 
     def _track_id(self, track):
         return next((tid for tid, t in self._tracks.items() if t == track), None)
@@ -240,8 +284,12 @@ class Abledump(ControlSurface):
     def _bind_scenes(self):
         self._unwatch("scenes")
         for i, scene in enumerate(self._song.scenes):
-            self._watch("scenes", scene, "is_triggered", lambda i=i, scene=scene: self.emit(
-                "scene", scene=i, name=scene.name, triggered=scene.is_triggered))
+            self._watch(
+                "scenes",
+                scene,
+                "is_triggered",
+                lambda i=i, scene=scene: self.emit("scene", scene=i, name=scene.name, triggered=scene.is_triggered),
+            )
         return [scene.name for scene in self._song.scenes]
 
     def _bind_track(self, tid):
@@ -251,12 +299,16 @@ class Abledump(ControlSurface):
                 self._watch(group, track, prop, lambda prop=prop: self._track_changed(tid, prop))
         self._watch(group, track, "devices", lambda: self._dirty.add(tid))
         mixer = track.mixer_device
-        return {"id": tid,
-                **props(track, TRACK_PROPS["t"] + ("color", "has_midi_input", "is_foldable")),
-                "mixer": [self._watch_param(group, p, track=tid, device="mixer")
-                          for p in [mixer.volume, mixer.panning] + list(mixer.sends)],
-                "devices": self._bind_devices(tid),
-                "clips": self._bind_slots(tid)}
+        return {
+            "id": tid,
+            **props(track, TRACK_PROPS["t"] + ("color", "has_midi_input", "is_foldable")),
+            "mixer": [
+                self._watch_param(group, p, track=tid, device="mixer")
+                for p in [mixer.volume, mixer.panning] + list(mixer.sends)
+            ],
+            "devices": self._bind_devices(tid),
+            "clips": self._bind_slots(tid),
+        }
 
     def _track_changed(self, tid, prop):
         track = self._tracks[tid]
@@ -268,9 +320,11 @@ class Abledump(ControlSurface):
 
     def _watch_param(self, group, param, **where):
         """Log the changes of one parameter. Returns its [name, value, min, max] for the snapshot."""
+
         def emit():
             if get(param, "automation_state", 0) != 1:  # 1: it follows automation, which is in the set already
                 self.emit("param", **where, param=param.name, value=round(param.value, 4))
+
         self._watch(group, param, "value", lambda: self._later(emit))
         return [param.name, round(param.value, 4), param.min, param.max]
 
@@ -286,15 +340,18 @@ class Abledump(ControlSurface):
                 here = "%s%d" % (path, i)
                 info = {"device": here, "name": device.name, "class": get(device, "class_name")}
                 if self._params is True or (self._params == "top" and not path):
-                    info["params"] = [self._watch_param(group, p, track=tid, device=here, device_name=device.name)
-                                      for p in device.parameters]
+                    info["params"] = [
+                        self._watch_param(group, p, track=tid, device=here, device_name=device.name)
+                        for p in device.parameters
+                    ]
                 if get(device, "can_have_chains"):
                     self._watch(group, device, "chains", changed)
                     info["chains"] = []
                     for c, chain in enumerate(device.chains):
                         self._watch(group, chain, "devices", changed)
-                        info["chains"].append({"name": chain.name,
-                                               "devices": walk(chain.devices, "%s/%d/" % (here, c))})
+                        info["chains"].append(
+                            {"name": chain.name, "devices": walk(chain.devices, "%s/%d/" % (here, c))}
+                        )
                 tree.append(info)
             return tree
 
@@ -336,8 +393,13 @@ class Abledump(ControlSurface):
 
     def _dump_notes(self, tid, i, clip):
         notes = clip.get_notes_extended(0, 128, -8192, 16384)  # every pitch, 2048 bars either side of 0
-        self.emit("notes", track=tid, slot=i, clip=clip.name, notes=[
-            [n.pitch, round(n.start_time, 4), round(n.duration, 4), round(n.velocity), n.mute] for n in notes])
+        self.emit(
+            "notes",
+            track=tid,
+            slot=i,
+            clip=clip.name,
+            notes=[[n.pitch, round(n.start_time, 4), round(n.duration, 4), round(n.velocity), n.mute] for n in notes],
+        )
 
     # --- called by Live ----------------------------------------------------
 
@@ -359,8 +421,11 @@ class Abledump(ControlSurface):
         if "all" in dirty:
             return self._bind_all()
         if "scenes" in dirty:  # slots moved, and a duplicated scene brings clips that no has_clip announced
-            self.emit("scenes", scenes=self._bind_scenes(),
-                      clips={tid: self._bind_slots(tid) for tid in self._tracks if tid[0] == "t"})
+            self.emit(
+                "scenes",
+                scenes=self._bind_scenes(),
+                clips={tid: self._bind_slots(tid) for tid in self._tracks if tid[0] == "t"},
+            )
         for tid in dirty - {"scenes"}:
             if tid in self._tracks:
                 self.emit("devices", track=tid, devices=self._bind_devices(tid))
