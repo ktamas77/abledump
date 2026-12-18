@@ -144,7 +144,8 @@ Every line has `seq` (a counter), `t` (Unix time), `beat` (song time in beats) a
 | `e` | Fields | Meaning |
 |---|---|---|
 | `session` | `version`, `live`, `set`, `path`, `config` | First line of a log. `version` is the abledump version that wrote it. |
-| `snapshot` | `tempo`, `song`, `scenes`, `tracks` | The whole set: at the start, and again when a track is added or removed. Later events refer to the newest one. |
+| `snapshot` | `tempo`, `song`, `scenes`, `tracks` | The whole set: at the start, and again when a return track is added or removed. |
+| `tracks` | `order`, `added`, `removed` | Tracks were added, removed or moved: the ids of all tracks in their new order, each new track as in a snapshot, and the ids that are gone. |
 | `song` | `prop`, `value` | Transport and song settings: `is_playing`, `tempo`, `record_mode` (Arrangement record), `session_record`, `metronome` and more. |
 | `track` | `track`, `name`, `prop`, `value`, `clip` | `fired_slot_index`: a launch was pressed (-2 is the stop button, -1 none). `playing_slot_index`: the clip in that slot started (-2 stopped, -1 Arrangement recording with no Session clip). Also `arm`, `mute`, `solo`, `name`. |
 | `scene` | `scene`, `name`, `triggered` | A scene was launched. |
@@ -152,6 +153,7 @@ Every line has `seq` (a counter), `t` (Unix time), `beat` (song time in beats) a
 | `clip` | `track`, `slot`, clip properties | A clip changed: loop, markers, name, `is_recording` and more. |
 | `notes` | `track`, `slot`, `clip`, `notes` | All notes of a MIDI clip that was added, recorded or edited, as `[pitch, start, duration, velocity, muted]` with times in beats on the clip's own timeline. The last one for a clip is its current state. |
 | `param` | `track`, `device`, `device_name`, `param`, `value` | A parameter moved. `device` is `mixer` or a path: `0` is the track's first device, `0/2/1` is device 0, chain 2, device 1. |
+| `params` | `changes` | More than 32 parameters changed within 100 ms: a set or a preset that loads, not a hand. Each change has the fields of a `param` event. |
 | `scenes` | `scenes`, `clips` | Scenes were added, removed or moved: the new scene names and clip grid. |
 | `devices` | `track`, `devices` | A track's devices changed: its new device tree. |
 | `select` | `track` or `scene` | The selection moved. |
@@ -160,9 +162,17 @@ Every line has `seq` (a counter), `t` (Unix time), `beat` (song time in beats) a
 | `set` | `name`, `path` | The set was saved under a new name. |
 | `end` | | Last line of a log: the set was closed, Live quit, or the script was restarted. |
 
-Tracks are `t0`, `t1`... in set order, returns are `r0`..., and there is `master`. Slots and scenes
-count from 0. In a snapshot each track has its `id`, state, `mixer` parameters, `devices` tree and
-`clips` by slot, and each parameter is `[name, value, min, max]`.
+Tracks are `t0`, `t1`..., returns are `r0`..., and there is `master`. An id is a name, not a
+position: the first snapshot numbers the tracks in set order, a track then keeps its id wherever
+it moves, a new track gets the next number, and the id of a deleted track is not used again. The
+newest `snapshot` or `tracks` event has the current order. Slots and scenes count from 0. In a
+snapshot each track has its `id`, state, `mixer` parameters, `devices` tree and `clips` by slot,
+and each parameter is `[name, value, min, max]`.
+
+When Live starts with a set, the script starts before the set has finished loading. The first
+snapshot then has some values as they were before the load (a default tempo, macros at zero), and
+the loaded values follow within seconds as `song` and `params` events. Apply them in order and
+the state is right.
 
 Parameters, tempo and clip settings are logged at most ten times a second. A parameter that only
 follows automation is not logged, because that automation is already in the set.
@@ -171,11 +181,12 @@ follows automation is not logged, because that automation is already in the set.
 
 abledump records; it does not rebuild. The log is shaped so that the rebuilding is mechanical:
 
-1. Take the newest `snapshot` before an event to know what `t0` or slot 5 means at that moment.
+1. The first `snapshot` says what each track id is, and each `tracks` event adds the tracks that
+   came later. Apply the `params` events of the first seconds to get the set as it was loaded.
 2. Each `playing_slot_index` event places that slot's clip on that track at `beat`, until the
    next one on the same track. -2 ends it.
 3. `clip_added` and `notes` give the clips that did not exist in the saved set.
-4. `param` events are automation breakpoints for that parameter.
+4. `param` events are automation breakpoints for that parameter. A `params` event is a load.
 5. `song` events give tempo changes and when the transport stopped and started. `beat` can jump
    back when playback is restarted, so use `t` to order the parts.
 
@@ -199,15 +210,23 @@ the set opens. Each `snapshot` event reports `listeners` and `bind_ms` for your 
 runs only when something changes, plus a tick every 100 ms that writes the file and feeds the
 stream. Network sends never block: if the client is slow or gone, Live does not wait for it.
 
-Adding or removing a track is the expensive moment: the whole set is bound again and a new
-snapshot is written. In a 96-minute set that grew from 3 to 15 tracks, the last of these attached
-22,923 listeners in 580 ms and wrote a 360 KB snapshot. Set `params` to `"top"` or `false` if you
-notice it.
+Adding a track attaches listeners to that track only, and the `tracks` event reports `listeners`
+and `bind_ms` for it. Up to 0.2.1 the whole set was bound again each time, which took 580 ms in
+a set that had grown to 15 tracks. Adding or removing a return track still binds the whole set,
+because every track gets or loses a send. Set `params` to `"top"` or `false` if you notice it.
 
 ## What is in a log
 
 Track, clip, scene and device names, the path of the set and of recorded audio files, and
-everything you played into clips. It stays on your machine unless you set `host`.
+everything you played into clips. It stays on your machine unless you set `host`. abledump
+uploads nothing: to keep logs in a cloud, sync `~/abledump` with the tool you already use.
+
+## Related projects
+
+Both are in progress:
+
+- [ablebuild](https://github.com/ktamas77/ablebuild)
+- [ablesim](https://github.com/ktamas77/ablesim)
 
 ## Development
 
@@ -224,6 +243,8 @@ A release is made by a pull request that raises `__version__` and adds the entry
 `CHANGELOG.md`. Once it is merged and the tests have passed on `main`, CI makes the tag and the
 [GitHub release](https://github.com/ktamas77/abledump/releases), with the changelog entry as
 its notes.
+
+What is planned and what is still to be checked in Live is in [ROADMAP.md](ROADMAP.md).
 
 Pull requests are welcome. The maintainer reviews and merges them by hand.
 

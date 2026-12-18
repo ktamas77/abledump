@@ -2,6 +2,29 @@
 
 Changes to abledump, newest first. Versions follow [semantic versioning](https://semver.org).
 
+## [0.3.0] - 2026-12-18
+
+The log format changes in two places, so a reader should look at `version` in the `session` line.
+
+### Changed
+
+- A track keeps its id for the whole log. `t3` is the same track wherever it moves, and the id of
+  a deleted track is not used again. Before, ids were positions, and they shifted when a track
+  was added or removed.
+- Adding, removing or moving a track is logged as a `tracks` event: the new order, the new tracks
+  in full, and the ids that are gone. Before, it wrote a new `snapshot` of the whole set. A
+  return track that is added or removed still does.
+- More than 32 parameter changes in one tick are logged as one `params` event with a list of
+  changes. That many at once is a set or a preset that loads, not a hand.
+
+### Fixed
+
+- Live froze for a moment each time a track was added, and longer the larger the set was: 42 ms
+  with 3 tracks, 580 ms with 15. The script took its listeners off the whole set and put them
+  back. It now attaches to the new track only.
+- A parameter whose listener is called while its value stays the same is not logged. That was 448
+  of 10,106 parameter lines in a 96-minute set.
+
 ## [0.2.1] - 2026-12-18
 
 ### Fixed
@@ -47,6 +70,7 @@ First release.
 - Optional copy of the notes that arrive on the script's input port, as `midi` events.
 - `install.sh` for macOS, and a self-check that runs the script against a fake Live API.
 
+[0.3.0]: https://github.com/ktamas77/abledump/compare/v0.2.1...v0.3.0
 [0.2.1]: https://github.com/ktamas77/abledump/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/ktamas77/abledump/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/ktamas77/abledump/releases/tag/v0.1.0
