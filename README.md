@@ -344,7 +344,9 @@ To read a log with your own code, or to let an agent do it, these are the rules:
    before the `beat` of its line: at beat `beat - (t - at) * tempo / 60` while the set plays.
    They say which pad or key, not which pitch: for what Live made of them, read the `notes` of
    the clips. For the pads of a Drum Rack the pitch follows from its `pads`: see
-   [From pads to pitches](#from-pads-to-pitches).
+   [From pads to pitches](#from-pads-to-pitches). A Push plays the selected track: the `selected`
+   of the snapshot, then each `select` after it. Its notes go to the device of that track whose
+   `type` is `instrument`.
 
 ## Limits
 
