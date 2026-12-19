@@ -2,6 +2,37 @@
 
 Changes to abledump, newest first. Versions follow [semantic versioning](https://semver.org).
 
+## [0.5.0] - 2026-12-19
+
+Found in a session in Live with a Push 3.
+
+### Added
+
+- `driven_params` in `config.json`. Set it to `true` to log parameters that a macro or a Max for
+  Live device moves, as every version before this one did.
+- `scenes` and `devices` events report `listeners` and `bind_ms`, as `snapshot` and `tracks` do:
+  what adding a scene or a device cost.
+- The `end` event reports `ticks`: how often Live called the script while the log ran. Live calls
+  it less often while it is busy.
+
+### Changed
+
+- A parameter that a macro or a Max for Live device moves is no longer logged. Turning a macro
+  wrote a line for the macro and one more for each of its targets, and a target was also logged
+  when its macro only followed automation. The macro's own move is still logged, and snapshots
+  have every value.
+- The selected track is logged on the next tick, at most 100 ms later, and once if it changed
+  several times in that tick.
+- A load can begin only in the first 50 ticks of a log, where it was 600. Live does not call the
+  script while a set loads, so every load seen in Live was there on the first tick. With 600, a
+  macro turned in the first minute after the script was restarted in an open set counted as a
+  load, and gave a snapshot marked `"loaded": true`.
+
+### Fixed
+
+- The selection of a track that was just added was logged as `"track": null`. Live selects a new
+  track before the script has given it an id.
+
 ## [0.4.0] - 2026-12-19
 
 ### Added
@@ -86,6 +117,7 @@ First release.
 - Optional copy of the notes that arrive on the script's input port, as `midi` events.
 - `install.sh` for macOS, and a self-check that runs the script against a fake Live API.
 
+[0.5.0]: https://github.com/ktamas77/abledump/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/ktamas77/abledump/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/ktamas77/abledump/compare/v0.2.1...v0.3.0
 [0.2.1]: https://github.com/ktamas77/abledump/compare/v0.2.0...v0.2.1

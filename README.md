@@ -144,6 +144,7 @@ has an event to send, so a restarted client gets its copy at the next event.
 | `host` | none | IP address of the client. Use an IP: a host name would make Live wait for DNS. |
 | `port` | `9100` | TCP port of the client. |
 | `params` | `true` | `true`: listen to every device parameter. `"top"`: skip devices inside rack chains. `false`: mixer only. |
+| `driven_params` | `false` | `false`: a parameter that a macro or a Max for Live device moves is not logged, only the macro. `true`: it is, with one more line for each target of a macro. |
 | `loaded_snapshot` | `true` | `true`: write a second snapshot once the set has loaded its values. `false`: only the one at the start. See [The set as it was loaded](#the-set-as-it-was-loaded). |
 
 The config is read when the script starts, which is when a set is opened or the Control Surface is
@@ -164,7 +165,7 @@ Every line has `seq` (a counter), `t` (Unix time), `beat` (song time in beats) a
 | `clip_added`, `clip_removed` | `track`, `slot`, clip properties | A clip appeared in a slot (recorded, duplicated, pasted) or left it. |
 | `clip` | `track`, `slot`, clip properties | A clip changed: loop, markers, name, `is_recording` and more. |
 | `notes` | `track`, `slot`, `clip`, `notes` | All notes of a MIDI clip that was added, recorded or edited, as `[pitch, start, duration, velocity, muted]` with times in beats on the clip's own timeline. The last one for a clip is its current state. |
-| `param` | `track`, `device`, `device_name`, `param`, `value` | A parameter moved. `device` is `mixer` or a path: `0` is the track's first device, `0/2/1` is device 0, chain 2, device 1. |
+| `param` | `track`, `device`, `device_name`, `param`, `value` | A parameter moved. `device` is `mixer` or a path: `0` is the track's first device, `0/2/1` is device 0, chain 2, device 1. A parameter that a macro moves is not logged, only the macro: see `driven_params`. |
 | `params` | `changes` | More than 32 parameters changed within 100 ms: a set or a preset that loads, not a hand. Each change has the fields of a `param` event. |
 | `scenes` | `scenes`, `clips` | Scenes were added, removed or moved: the new scene names and clip grid. |
 | `devices` | `track`, `devices` | A track's devices changed: its new device tree. |
@@ -172,7 +173,7 @@ Every line has `seq` (a counter), `t` (Unix time), `beat` (song time in beats) a
 | `midi` | `channel`, `note`, `velocity` | A note arrived on the script's input port. Velocity 0 is note-off. |
 | `error` | `where`, `msg` | Something the script could not read. Logging goes on. |
 | `set` | `name`, `path` | The set was saved under a new name. A first save gives two lines: the name, then the path. |
-| `end` | | Last line of a log: the set was closed, Live quit, or the script was restarted. |
+| `end` | `ticks` | Last line of a log: the set was closed, Live quit, or the script was restarted. `ticks` is how often Live called the script: ten times a second, less while it is busy. |
 
 Tracks are `t0`, `t1`..., returns are `r0`..., and there is `master`. An id is a name, not a
 position: the first snapshot numbers the tracks in set order, a track then keeps its id wherever
@@ -197,12 +198,12 @@ Only this snapshot has the values of plug-in parameters. While a set loads, Live
 for them: in the set of 23 tracks the first snapshot had placeholders for 343 values of one
 plug-in, and no event followed.
 
-abledump knows a load by its parameter changes, and only in the first minute of a log. It cannot
-tell them from a hand: a parameter that you move in that minute belongs to the load, and is in
-the snapshot.
+abledump knows a load by its parameter changes, and only in the first 50 ticks of a log. It cannot
+tell them from a hand: a parameter that you move in those five seconds belongs to the load, and
+is in the snapshot.
 
 A log has no loaded snapshot when the set was open already (the Control Surface was chosen in a
-running set, so the first snapshot is right), when no parameter changed in the first minute, or
+running set, so the first snapshot is right), when no parameter changed in those first ticks, or
 with `"loaded_snapshot": false`. The first snapshot with the `song` and `params` events applied in
 order then gives the values, but not those of plug-in parameters. It does not give every name
 either: an event has a macro under the name the set gave it, and the first snapshot has it as
@@ -243,8 +244,10 @@ To read a log with your own code, or to let an agent do it, these are the rules:
   Surface no port that carries them. What they change in Live is logged, so a recorded clip has
   its notes. Another program can read them from the Push's own MIDI port: see the
   [roadmap](ROADMAP.md).
-- **Modulated parameters.** A parameter moved by an LFO or a Max for Live device is logged ten
-  times a second for as long as it moves. Set `params` to `"top"` or `false` if that fills the log.
+- **Modulated parameters.** A parameter that Live reports as taken over is not logged. A macro's
+  target is one, as seen in Live. One that a Max for Live device controls should be another, which
+  has not been tried. A parameter that is only modulated may still be logged ten times a second
+  for as long as it moves. Set `params` to `"top"` or `false` if that fills the log.
 - **Audio.** Recorded audio is not copied. The log has the path of the recorded file.
 
 ## What it costs
@@ -262,6 +265,10 @@ Adding a track attaches listeners to that track only, and the `tracks` event rep
 and `bind_ms` for it: 9 ms for a track with 1,059 of them. Up to 0.2.1 the whole set was bound again each time, which took 580 ms in
 a set that had grown to 15 tracks. Adding or removing a return track still binds the whole set,
 because every track gets or loses a send. Set `params` to `"top"` or `false` if you notice it.
+
+Adding a scene binds every clip slot again, and adding a device binds that track's devices again.
+The `scenes` and `devices` events report `listeners` and `bind_ms` too: 2 ms and 34 ms in a set of
+4 tracks and 101 scenes.
 
 ## What is in a log
 

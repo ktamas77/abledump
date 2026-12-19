@@ -16,7 +16,7 @@ import time
 import Live
 from ableton.v2.control_surface import ControlSurface
 
-__version__ = "0.4.0"  # also in CHANGELOG.md
+__version__ = "0.5.0"  # also in CHANGELOG.md
 
 HOME = os.path.expanduser("~/abledump")
 DEFAULTS = {
@@ -24,6 +24,7 @@ DEFAULTS = {
     "port": 9100,
     "params": True,  # True: every device parameter. "top": not inside rack chains. False: mixer only.
     "loaded_snapshot": True,  # log the set again once it has loaded its values: see LOAD_WAIT
+    "driven_params": False,  # also log a parameter that a macro or a Max for Live device moves
 }
 RETRY_S = 3  # seconds between connection attempts
 NOTES_QUIET_S = 1.0  # a clip's notes are dumped once they have not changed for this long
@@ -37,11 +38,14 @@ BURST = 32
 # seconds later as parameter changes, in parts. Once they have been quiet for LOAD_QUIET ticks the
 # set is logged again, as it was loaded.
 # ponytail: a load is known by its parameter changes, so a set that loads without one (an empty
-# set) keeps its first snapshot. The numbers are from four loads: they began 2.3 s (5 tracks) and
-# 6.2 to 6.8 s (23 tracks) after the start, with parts up to 0.7 s apart. The snapshot says how
-# many ticks it came after, to set these by if a larger set needs more.
-LOAD_WAIT = 600  # ticks in which a load can begin: a minute
-LOAD_QUIET = 20  # ticks without a parameter change that end a load: two seconds
+# set) keeps its first snapshot, and a hand that moves a parameter in the first LOAD_WAIT ticks of
+# a log looks like a load. The numbers are from Live, which does not call the script while a set
+# loads: in three loads (5 and 23 tracks, 1.2 to 6.5 s after the start) the first tick already had
+# the first part, and the second tick the rest. With a wait of 600 ticks, a macro that was turned
+# 40 s after the script had been restarted in an open set gave a loaded snapshot. The snapshot
+# says how many ticks it came after, to set these by if a set ever needs more.
+LOAD_WAIT = 50  # ticks in which a load can begin
+LOAD_QUIET = 20  # ticks without a parameter change that end a load: two seconds, more while Live is busy
 
 # Changes of these are logged the moment they happen.
 SONG_PROPS = (
@@ -175,7 +179,9 @@ class Abledump(ControlSurface):
         # its id for the whole log, wherever it moves, and the id of a deleted track is not used again.
         self._tracks = {}
         self._made = {"t": 0, "r": 0}  # how many ids of each kind were given out
-        self._dirty = set()  # what to bind again on the next tick: "all", "tracks", "scenes" or a track id
+        # What the next tick looks at again: "all", "tracks", "scenes", a track id (its devices), or
+        # "select" (the selected track).
+        self._dirty = set()
         self._pending = {}  # readers of chatty properties, held back so each is logged once per tick
         self._notes_due = {}  # (track id, slot) -> (time, clip): clips whose notes are to be dumped
         self._reading = False  # a snapshot is being read from a set that is listened to already
@@ -183,6 +189,7 @@ class Abledump(ControlSurface):
         os.makedirs(HOME, exist_ok=True)
         config = load_config(os.path.join(HOME, "config.json"))
         self._params = config["params"]
+        self._driven = config["driven_params"]
         self._load_wait = LOAD_WAIT if config["loaded_snapshot"] else 0  # ticks left for a load to begin
         self._load_quiet = 0  # ticks left until the load that began is over
         self._set = (get(self._song, "name"), get(self._song, "file_path"))  # both "" until the set is saved
@@ -204,7 +211,7 @@ class Abledump(ControlSurface):
     def disconnect(self):
         self._unwatch()
         self._try("set", self._check_set)
-        self.emit("end")
+        self.emit("end", ticks=self._ticks)
         self._log.close()
         path = log_path(self._stamp, self._set[0])
         if path != self._log.path:  # the set got its name, or a new one, while we logged
@@ -289,12 +296,8 @@ class Abledump(ControlSurface):
         # loses a send. Bind only the mixers if that ever shows in bind_ms.
         self._watch("song", song, "return_tracks", lambda: self._dirty.add("all"))
         self._watch("song", song, "scenes", lambda: self._dirty.add("scenes"))
-        self._watch(
-            "song",
-            song.view,
-            "selected_track",
-            lambda: self.emit("select", track=self._track_id(song.view.selected_track)),
-        )
+        # On the tick, after the tracks: Live selects a new track before the script has given it an id.
+        self._watch("song", song.view, "selected_track", lambda: self._dirty.add("select"))
         self._watch(
             "song",
             song.view,
@@ -312,9 +315,15 @@ class Abledump(ControlSurface):
             song=props(self._song, SONG_PROPS),
             scenes=self._bind_scenes(),
             tracks=[self._bind_track(tid) for tid in self._tracks],
-            listeners=sum(len(subs) for subs in self._subs.values()),
-            bind_ms=round((time.time() - started) * 1000),
+            **self._cost(started),
         )
+
+    def _cost(self, started):
+        """What a binding took, for its event: the listeners we now hold, and the time since started."""
+        return {
+            "listeners": sum(len(subs) for subs in self._subs.values()),
+            "bind_ms": round((time.time() - started) * 1000),
+        }
 
     def _snapshot_loaded(self):
         """Log the set as it was loaded. It is only read: the listeners stay as they are."""
@@ -355,8 +364,7 @@ class Abledump(ControlSurface):
             order=[tid for tid in self._tracks if tid[0] == "t"],
             added=[self._bind_track(tid) for tid in self._tracks if tid not in old],
             removed=removed,
-            listeners=sum(len(subs) for subs in self._subs.values()),
-            bind_ms=round((time.time() - started) * 1000),
+            **self._cost(started),
         )
 
     def _track_id(self, track):
@@ -407,7 +415,12 @@ class Abledump(ControlSurface):
             value = round(param.value, 4)
             if value != seen[0]:  # Live also calls a listener when the value is what it was
                 seen[0] = value
-                if get(param, "automation_state", 0) != 1:  # 1: it follows automation, which is in the set already
+                if get(param, "automation_state", 0) == 1:  # it follows automation, which is in the set already
+                    return None
+                # Not enabled: a macro or a Max for Live device moves it, not a hand. The macro's own
+                # move is logged, and a target would only repeat it, also when the macro follows
+                # automation.
+                if self._driven or get(param, "is_enabled", True):
                     return {**where, "param": param.name, "value": value}
 
         self._watch(group, param, "value", lambda: self._later(read))
@@ -507,20 +520,26 @@ class Abledump(ControlSurface):
         for key in [k for k, (due, _) in self._notes_due.items() if due <= now]:
             self._try("notes", self._dump_notes, *key, self._notes_due.pop(key)[1])
         dirty, self._dirty = self._dirty, set()
+        select = "select" in dirty
         if "all" in dirty:
             self._bind_all()
             dirty = ()  # all of it is bound now
         if "tracks" in dirty:
             self._tracks_changed()
+        if select:
+            self.emit("select", track=self._track_id(self._song.view.selected_track))
         if "scenes" in dirty:  # slots moved, and a duplicated scene brings clips that no has_clip announced
+            started = time.time()
             self.emit(
                 "scenes",
                 scenes=self._bind_scenes(),
                 clips={tid: self._bind_slots(tid) for tid in self._tracks if tid[0] == "t"},
+                **self._cost(started),
             )
         for tid in dirty:
-            if tid in self._tracks:  # not "tracks" or "scenes", and not a track that is gone
-                self.emit("devices", track=tid, devices=self._bind_devices(tid))
+            if tid in self._tracks:  # a track that is still there, and none of the other marks
+                started = time.time()
+                self.emit("devices", track=tid, devices=self._bind_devices(tid), **self._cost(started))
         # Last in the tick, so that it has the tracks and devices that came with this tick.
         self._ticks += 1
         if changes and (self._load_wait or self._load_quiet):

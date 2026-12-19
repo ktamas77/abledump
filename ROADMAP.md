@@ -35,6 +35,22 @@ on the date it gives.
       start, before a loaded snapshot; the log that followed began with the loaded values.
 - [x] **Recording a clip from the Push.** Seen on 2026-12-19 with 0.4.0: the clip, its notes and
       its final length were logged.
+- [x] **Parameters that a macro drives (0.5.0).** Seen on 2026-12-19: 80 moves of a macro gave 80
+      lines, none for its target. With 0.4.0, 110 moves gave 110 more lines for the target. Live
+      reports such a target as not enabled (`is_enabled`).
+- [ ] **Parameters that a Max for Live device drives (0.5.0).** They should be skipped like a
+      macro's targets. Not yet tried.
+- [x] **Timing for `scenes` and `devices` events (0.5.0).** Seen on 2026-12-19 in a set of 4 tracks
+      and 101 scenes: a `bind_ms` of 2 for a new scene and of 34 for a new device. Not yet
+      measured in a large set.
+- [x] **The selection of a new track (0.5.0).** Seen on 2026-12-19: logged with the track's id,
+      after the `tracks` event. Before, it was `"track": null`.
+- [x] **A load begins only in the first 50 ticks (0.5.0).** Seen on 2026-12-19: a macro turned
+      20 s after the script was restarted in an open set gave no loaded snapshot, where the wait
+      of 600 ticks had given one. A new set still got its loaded snapshot, on tick 22.
+- [x] **Ticks in the `end` event (0.5.0).** Seen on 2026-12-19: 774 ticks in 84 s of a running
+      set, and 6 ticks in the first 5.7 s after Live started. So Live hardly calls the script
+      while it starts, and that is why a log that ends there has no loaded snapshot.
 
 ## Planned
 
@@ -42,16 +58,8 @@ on the date it gives.
       It was made with a real log of 96 minutes and writes the performance into the Arrangement.
 - [ ] **Where a playing clip is when the log begins.** The first snapshot says which clip plays on
       a track, not how far into its loop it is. ablebuild places such a clip from its start.
-- [ ] **Parameters that a macro drives.** Turning a macro logs the macro and each of its targets:
-      110 moves of one macro gave 110 more lines for its target. A target also moves when the
-      macro follows automation, and is then logged though nobody moved it. To do: skip a
-      parameter that Live reports as driven, once it is known which property says so.
-- [ ] **Timing for `scenes` and `devices` events.** They rebind every clip slot or a track's
-      devices and report no `bind_ms`, so the pause of adding a scene is not known.
-- [ ] **The selection of a new track.** It is logged as `"track": null`, because the selection
-      changes before the track has its id.
-- [ ] **How many ticks a log had.** The `end` event should say, to show when Live stopped calling
-      the script.
+- [ ] **Reading a large set in parts.** The loaded snapshot reads the whole set in one tick:
+      444 ms in a set of 23 tracks, 13 s after it was opened.
 - [ ] **Everything done on the Push.** The Push 3's own MIDI port (`Ableton Push 3 Live Port`) can
       be read by another program while Live uses it. It carries every pad with its pad number,
       velocity, pressure and slide, each pad on a channel of its own, and the encoder touches,
