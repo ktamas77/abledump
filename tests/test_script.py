@@ -46,7 +46,7 @@ class StartTest(DemoCase):
             live="12.4.17",
             set="demo",
             path="/sets/demo.als",
-            config={"host": None, "port": 9100, "params": True, "loaded_snapshot": True},
+            config={"host": None, "port": 9100, "params": True, "loaded_snapshot": True, "driven_params": False},
         )
 
     def test_the_file_is_named_after_the_start_time_and_the_set(self):
@@ -142,6 +142,11 @@ class SongTest(DemoCase):
         self.d.song.view.set("selected_scene", self.d.song.scenes[1])
         self.assertFields(self.last("select"), scene=1)
 
+    def test_tracks_selected_within_one_tick_are_logged_once_with_the_last(self):
+        for selected in (self.d.drums, self.d.reverb, self.d.bass):
+            self.d.song.view.set("selected_track", selected)
+        self.assertEqual([e["track"] for e in self.events("select")], ["t0"])
+
 
 class TrackTest(DemoCase):
     def test_a_clip_launch_is_logged_when_pressed_and_when_it_starts(self):
@@ -229,6 +234,20 @@ class ParamTest(DemoCase):
         self.d.automated.automation_state = 0
         self.d.automated.set("value", 0.5)  # the value the log had last
         self.assertFields(self.last("param"), param="Cutoff", value=0.5)
+
+    def test_a_parameter_that_a_macro_drives_is_not_logged(self):
+        self.d.inner.is_enabled = False  # Live says so of a macro's target
+        self.d.macro.set("value", 0.9)
+        self.d.inner.set("value", 0.9)
+        self.assertEqual([e["param"] for e in self.events("param")], ["Macro 1"])
+
+    def test_the_first_hand_move_after_a_macro_let_go_is_logged_even_at_an_old_value(self):
+        self.d.inner.is_enabled = False
+        self.d.inner.set("value", 0.7)  # the macro moves it: not logged
+        self.tick()
+        self.d.inner.is_enabled = True  # the mapping is gone
+        self.d.inner.set("value", 0.5)  # the value the log had last
+        self.assertFields(self.last("param"), param="Decay", value=0.5)
 
     def test_a_device_in_a_rack_chain_has_a_path(self):
         self.d.inner.set("value", 0.9)
@@ -521,6 +540,19 @@ class LoadedSnapshotMixerOnlyTest(LoadedCase):
         self.assertEqual(snapshot["tracks"][0]["mixer"][0][:2], ["Volume", 0.5])
 
 
+class DrivenParamsTest(DemoCase):
+    config = {"driven_params": True}
+
+    def test_a_parameter_that_a_macro_drives_is_logged_when_the_config_asks_for_it(self):
+        self.d.inner.is_enabled = False
+        self.d.inner.set("value", 0.9)
+        self.assertFields(self.last("param"), param="Decay", value=0.9)
+
+    def test_a_parameter_that_follows_automation_is_still_not_logged(self):
+        self.d.automated.set("value", 0.7)
+        self.assertEqual(self.events("param"), [])
+
+
 class ParamsTopTest(DemoCase):
     config = {"params": "top"}
 
@@ -546,6 +578,8 @@ class DeviceTest(DemoCase):
         self.d.bass.devices.append(device("Reverb", [wet]))
         self.d.bass.fire("devices")
         self.assertFields(self.last("devices"), track="t0")
+        self.assertEqual(self.last("devices")["listeners"], listeners(self.d.song))
+        self.assertGreaterEqual(self.last("devices")["bind_ms"], 0)
         self.assertEqual([d["name"] for d in self.last("devices")["devices"]], ["Rack", "Reverb"])
         wet.set("value", 0.25)
         self.assertFields(self.last("param"), device="1", device_name="Reverb", value=0.25)
@@ -699,6 +733,8 @@ class SceneTest(DemoCase):
         self.add_scene("C")
         scenes = self.last("scenes")
         self.assertEqual(scenes["scenes"], ["A", "B", "C"])
+        self.assertEqual(scenes["listeners"], listeners(self.d.song))
+        self.assertGreaterEqual(scenes["bind_ms"], 0)
         self.assertEqual(list(scenes["clips"]), ["t0", "t1"])  # tracks with slots: no returns, no master
         self.assertEqual(scenes["clips"]["t0"]["0"]["name"], "Bass A")
 
@@ -740,6 +776,21 @@ class TracksChangedTest(DemoCase):
         self.d.song.tracks.remove(old)
         self.d.song.fire("tracks")
         self.tick()
+
+    def test_a_new_track_that_live_selects_at_once_is_logged_with_its_id(self):
+        lead = track("Lead")
+        self.d.song.tracks.append(lead)
+        self.d.song.view.set("selected_track", lead)  # Live selects it before it says that there is one
+        self.d.song.fire("tracks")
+        self.assertEqual([e["e"] for e in self.events()][-2:], ["tracks", "select"])
+        self.assertFields(self.last("select"), track="t2")
+
+    def test_a_selection_in_the_tick_that_binds_the_whole_set_is_logged(self):
+        self.d.song.view.set("selected_track", self.d.drums)
+        self.d.song.return_tracks.append(track("Delay"))
+        self.d.song.fire("return_tracks")
+        self.assertEqual([e["e"] for e in self.events()][-2:], ["snapshot", "select"])
+        self.assertFields(self.last("select"), track="t1")
 
     def test_an_added_track_is_logged_with_its_id_and_the_new_order(self):
         self.add(track("Lead", [slot(clip("Lead A")), slot()], [device("Synth", [param("Cutoff")])]))
@@ -1039,6 +1090,12 @@ class EndTest(DemoCase):
         self.script.disconnect()
         self.assertEqual(self.events()[-1]["e"], "end")
         self.assertTrue(self.script._log.file.closed)
+
+    def test_the_end_line_says_how_many_ticks_the_log_had(self):
+        for _ in range(3):
+            self.tick()
+        self.script.disconnect()
+        self.assertFields(self.events()[-1], e="end", ticks=3)
 
     def test_listeners_added_after_the_start_are_removed_too(self):
         new = clip("Beat")
