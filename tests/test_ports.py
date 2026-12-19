@@ -175,6 +175,29 @@ class HelperTest(Case):
         )
         self.assertEqual(self.until("ports", 2)[-1]["ports"], ["Push|Keys"])
 
+    def test_one_name_in_the_config_is_one_port_to_read_not_its_letters(self):
+        self.helper(
+            """
+            print("P 0 " + "|".join(sys.argv[1:]), flush=True)
+            time.sleep(60)
+        """,
+            ports="Push",
+        )
+        self.assertEqual(self.until("ports", 2)[-1]["ports"], ["Push"])
+
+    def test_an_empty_list_starts_no_helper(self):
+        self.assertIsNone(self.helper("raise SystemExit('started')", ports=[]))
+        self.assertEqual(self.events("ports") + self.events("error"), [])
+
+    def test_a_value_that_names_no_ports_is_an_error_and_starts_no_helper(self):
+        for value in (5, None, {"Push": True}, ["Push", 5], ["Push", ""], ""):
+            with self.subTest(value=value):
+                self.assertIsNone(self.helper("raise SystemExit('started')", ports=value))
+                self.assertEqual(self.events("ports"), [])
+                self.assertFields(self.last("error"), where="ports")
+                self.assertIn("must be true, false or a list of names", self.last("error")["msg"])
+                self.script.disconnect()
+
     def test_with_all_ports_the_helper_gets_no_argument(self):
         self.helper("""
             print("P 0 %d" % len(sys.argv[1:]), flush=True)

@@ -216,7 +216,7 @@ has an event to send, so a restarted client gets its copy at the next event.
 | `params` | `true` | `true`: listen to every device parameter. `"top"`: skip devices inside rack chains. `false`: mixer only. |
 | `driven_params` | `false` | `false`: a parameter that a macro or a Max for Live device moves is not logged, only the macro. `true`: it is, with one more line for each target of a macro. |
 | `loaded_snapshot` | `true` | `true`: write a second snapshot once the set has loaded its values. `false`: only the one at the start. See [The set as it was loaded](#the-set-as-it-was-loaded). |
-| `ports` | `true` | macOS. `true`: log what every MIDI port sends. A list, like `["Push", "Keys"]`: only the ports whose names contain one of these. `false`: none, and no helper is started. See [What you play, recorded or not](#what-you-play-recorded-or-not). |
+| `ports` | `true` | macOS. `true`: log what every MIDI port sends. A list, like `["Push", "Keys"]`, or one name: only the ports whose names contain one of these. `false`: none, and no helper is started. See [What you play, recorded or not](#what-you-play-recorded-or-not). |
 
 The config is read when the script starts, which is when a set is opened or the Control Surface is
 chosen. The stream is plain text, so keep it on a network you trust.

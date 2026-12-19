@@ -25,7 +25,7 @@ DEFAULTS = {
     "params": True,  # True: every device parameter. "top": not inside rack chains. False: mixer only.
     "loaded_snapshot": True,  # log the set again once it has loaded its values: see LOAD_WAIT
     "driven_params": False,  # also log a parameter that a macro or a Max for Live device moves
-    "ports": True,  # MIDI ports to read with the helper: True for all, parts of their names, or False
+    "ports": True,  # MIDI ports to read with the helper: True for all, a list of parts of their names, or False
 }
 RETRY_S = 3  # seconds between connection attempts
 # The program that reads MIDI ports for us, built from midi.swift by install.sh. Live gives a
@@ -548,10 +548,18 @@ class Abledump(ControlSurface):
 
     def _start_ports(self, wanted):
         """Start the helper, if this install has one and the config wants ports read."""
-        if wanted is False or not os.path.exists(HELPER):
+        if isinstance(wanted, str):
+            wanted = [wanted]  # one name
+        if wanted in (False, []) or not os.path.exists(HELPER):
             return
+        if wanted is True:
+            names = []  # the helper reads every port when it gets no name
+        elif isinstance(wanted, list) and all(isinstance(name, str) and name for name in wanted):
+            names = wanted
+        else:  # an empty name would be part of every port's name
+            raise ValueError("ports in config.json must be true, false or a list of names: %r" % (wanted,))
         started = time.time()
-        self._ports = Ports([] if wanted is True else list(wanted))
+        self._ports = Ports(names)
         self.emit("ports", ports=[], spawn_ms=round((time.time() - started) * 1000))
 
     def _read_ports(self):
