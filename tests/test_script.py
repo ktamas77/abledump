@@ -46,7 +46,14 @@ class StartTest(DemoCase):
             live="12.4.17",
             set="demo",
             path="/sets/demo.als",
-            config={"host": None, "port": 9100, "params": True, "loaded_snapshot": True, "driven_params": False},
+            config={
+                "host": None,
+                "port": 9100,
+                "params": True,
+                "loaded_snapshot": True,
+                "driven_params": False,
+                "ports": True,
+            },
         )
 
     def test_the_file_is_named_after_the_start_time_and_the_set(self):

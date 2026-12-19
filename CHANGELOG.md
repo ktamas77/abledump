@@ -2,6 +2,31 @@
 
 Changes to abledump, newest first. Versions follow [semantic versioning](https://semver.org).
 
+## [0.6.0] - 2026-12-19
+
+What is played on a Push 3 or any other controller, recorded or not. macOS only.
+
+### Added
+
+- On macOS the script reads the Mac's MIDI ports beside Live and logs what they send as `midi`
+  events: notes, controllers, pressure, pitch bend and program changes. Each has `port`, the name
+  of the port it came from, and `at`, when the port sent it. This is how the pads, buttons and
+  encoders of a Push 3 get into the log: Live gives a Control Surface no port that carries them.
+  A note is logged each time. A stream of values is logged once a tick, with its last value and
+  `n`, the number of messages.
+- `midi-helper`, the program that reads the ports. The script starts it when a set opens and stops
+  it when the log ends. `install.sh` builds it from `abledump/midi.swift`, which needs Apple's
+  developer tools. Without it, everything else is logged as before.
+- A `ports` event with the names of the ports that are read: when the helper has started, and
+  when a port is plugged in.
+- `ports` in `config.json`: `true` for every port (the default), a list of parts of port names,
+  or `false` to start no helper.
+
+### Changed
+
+- With the helper running, the Input of the abledump Control Surface should stay at None. A
+  `midi` line from that port still has only `channel`, `note` and `velocity`, and no `port`.
+
 ## [0.5.0] - 2026-12-19
 
 Found in a session in Live with a Push 3.
@@ -117,6 +142,7 @@ First release.
 - Optional copy of the notes that arrive on the script's input port, as `midi` events.
 - `install.sh` for macOS, and a self-check that runs the script against a fake Live API.
 
+[0.6.0]: https://github.com/ktamas77/abledump/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/ktamas77/abledump/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/ktamas77/abledump/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/ktamas77/abledump/compare/v0.2.1...v0.3.0

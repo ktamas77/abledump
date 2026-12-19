@@ -7,14 +7,31 @@ What is planned, and what is written but has not yet been seen working in Live.
 These parts are covered by tests against a fake Live API. A ticked one has also been seen in Live,
 on the date it gives.
 
-- [ ] **Notes played without recording, with a keyboard.** Give the abledump Control Surface the
-      keyboard's Input port, play, and see that the track still sounds and that `midi` events
-      arrive. The README has the steps under
-      [Notes you play without recording](README.md#notes-you-play-without-recording).
-- [x] **Notes played without recording, with Push 3.** Not possible this way. Seen on 2026-12-19
-      with 0.4.0 and Live 12.4: the Input list of a Control Surface offers the Push's User Port
-      and External Port, not `FromPush`, and neither sent anything while pads were played. See
-      "Everything done on the Push" below.
+- [ ] **Notes played without recording, through the Input port, with a keyboard.** Give the
+      abledump Control Surface the keyboard's Input port, play, and see that the track still
+      sounds and that `midi` events arrive. The README has the steps under
+      [Without the helper: the Input port](README.md#without-the-helper-the-input-port).
+- [x] **Notes played without recording, through the Input port, with Push 3.** Not possible this
+      way. Seen on 2026-12-19 with 0.4.0 and Live 12.4: the Input list of a Control Surface offers
+      the Push's User Port and External Port, not `FromPush`, and neither sent anything while pads
+      were played. The MIDI ports of 0.6.0 are the way.
+- [x] **The MIDI ports, with a Push 3 (0.6.0).** Seen on 2026-12-19 with Live 12.4 on macOS. Live's
+      Python started the helper in 1 to 3 ms, five times, and Live went on as before: the Push
+      played, and a clip was recorded from it. The `ports` event named five ports half a second
+      to three seconds later. Pads, pressure, slide, encoders, the touch strip and buttons came
+      as `midi` lines of the Push's Live Port: more than 800 lines in a minute. A line was written at most
+      0.4 s after its message, and no line was out of order.
+      Eight pads that were recorded were in the log twice, as `midi` lines and as the clip's
+      `notes`: the velocities were the same, pads 60, 53, 46, 39, 63, 54, 45 and 36 were pitches
+      64, 61, 58, 55, 67, 62, 57 and 52 of a Drum Rack, and each note began 0.02 to 0.06 beats
+      after the time worked out for its pad.
+      When Live restarted the script, the old helper ended and one new helper ran.
+- [x] **A Push that is unplugged and plugged in again (0.6.0).** Seen on 2026-12-19: Live
+      restarted the script when the Push was back, so a new log began, and pads played after
+      that were in it. The helper of the old log had the first messages of the returning Push
+      before it ended.
+- [ ] **The MIDI ports, with a keyboard or another controller (0.6.0).** It should be logged like
+      the Push, under the name of its port. Not yet tried.
 - [x] **The `set` event.** Seen on 2026-12-19 with 0.2.1: saving an unsaved set gave two `set`
       lines a second apart, first the name and then the path, and the file carried the new name
       once the log had ended. Opening another set ended that log and began a new one, named after
@@ -60,13 +77,14 @@ on the date it gives.
       a track, not how far into its loop it is. ablebuild places such a clip from its start.
 - [ ] **Reading a large set in parts.** The loaded snapshot reads the whole set in one tick:
       444 ms in a set of 23 tracks, 13 s after it was opened.
-- [ ] **Everything done on the Push.** The Push 3's own MIDI port (`Ableton Push 3 Live Port`) can
-      be read by another program while Live uses it. It carries every pad with its pad number,
-      velocity, pressure and slide, each pad on a channel of its own, and the encoder touches,
-      encoder turns and buttons. Pad numbers, not pitches: in a Drum Rack pads 36 to 39 were
-      pitches 52 to 55 and pads 44 and 45 were 56 and 57. What the hands do is not what Live
-      records: with Repeat on, 11 presses became 20 notes. The script cannot read the port,
-      because Live's Python has no `ctypes`, so this needs a program beside Live.
+- [x] **Everything done on the Push.** In 0.6.0, on macOS: a helper program reads the Push's own
+      MIDI port (`Ableton Push 3 Live Port`) beside Live, and every other port. The script cannot
+      read a port itself, because Live's Python has no `ctypes`, but it can start a program.
+- [ ] **Pitches for the pads of a melodic layout.** A `midi` line has the pad, and the pitch
+      depends on the scale and layout chosen on the Push. A recorded clip has the pitches. For
+      what is played without recording, a reader would need the layout: perhaps from what Live
+      sends to the Push, which the helper does not read.
+- [ ] **The MIDI ports on Windows.** The helper is written for macOS.
 
 ## Not planned
 

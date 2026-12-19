@@ -58,16 +58,33 @@ class ConfigTest(Case):
         config = abledump.load_config(os.path.join(self.home, "config.json"))
         self.assertEqual(
             config,
-            {"host": None, "port": 9100, "params": True, "loaded_snapshot": True, "driven_params": False},
+            {
+                "host": None,
+                "port": 9100,
+                "params": True,
+                "loaded_snapshot": True,
+                "driven_params": False,
+                "ports": True,
+            },
         )
 
     def test_the_file_overrides_the_defaults_it_names(self):
         config = abledump.load_config(
-            self.write('{"host": "10.0.0.5", "params": "top", "loaded_snapshot": false, "driven_params": true}')
+            self.write(
+                '{"host": "10.0.0.5", "params": "top", "loaded_snapshot": false, "driven_params": true,'
+                ' "ports": ["Push"]}'
+            )
         )
         self.assertEqual(
             config,
-            {"host": "10.0.0.5", "port": 9100, "params": "top", "loaded_snapshot": False, "driven_params": True},
+            {
+                "host": "10.0.0.5",
+                "port": 9100,
+                "params": "top",
+                "loaded_snapshot": False,
+                "driven_params": True,
+                "ports": ["Push"],
+            },
         )
 
     def test_a_broken_file_gives_the_defaults_and_says_so(self):

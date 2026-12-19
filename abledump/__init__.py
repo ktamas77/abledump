@@ -16,7 +16,7 @@ import time
 import Live
 from ableton.v2.control_surface import ControlSurface
 
-__version__ = "0.5.0"  # also in CHANGELOG.md
+__version__ = "0.6.0"  # also in CHANGELOG.md
 
 HOME = os.path.expanduser("~/abledump")
 DEFAULTS = {
@@ -25,8 +25,12 @@ DEFAULTS = {
     "params": True,  # True: every device parameter. "top": not inside rack chains. False: mixer only.
     "loaded_snapshot": True,  # log the set again once it has loaded its values: see LOAD_WAIT
     "driven_params": False,  # also log a parameter that a macro or a Max for Live device moves
+    "ports": True,  # MIDI ports to read with the helper: True for all, parts of their names, or False
 }
 RETRY_S = 3  # seconds between connection attempts
+# The program that reads MIDI ports for us, built from midi.swift by install.sh. Live gives a
+# script one input port and no Push, and its Python cannot open a port itself.
+HELPER = os.path.join(os.path.dirname(os.path.abspath(__file__)), "midi-helper")
 NOTES_QUIET_S = 1.0  # a clip's notes are dumped once they have not changed for this long
 # More parameter changes than this in one tick are logged as one "params" event: a set or a preset
 # that loads, not a hand. ponytail: a fixed count. In a 96-minute set a hand moved 22 at most (a
@@ -170,6 +174,43 @@ class Log:
             self.sock.close()
 
 
+class Ports:
+    """The helper that reads MIDI ports, and what it has printed. See midi.swift for the lines."""
+
+    def __init__(self, names):
+        import subprocess  # here: a Live whose Python lacks it still logs everything else
+
+        self.proc = subprocess.Popen(
+            [HELPER, *names],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            close_fds=False,  # Python then starts it without forking Live. The helper closes what it inherits.
+        )
+        self.fd = self.proc.stdout.fileno()
+        os.set_blocking(self.fd, False)
+        self.rest = b""  # the start of a line that has not ended yet
+        self.names = {}  # the helper's number for a port -> the port's name
+
+    def lines(self):
+        """The lines printed since the last call, each as its words. Never blocks."""
+        try:
+            while data := os.read(self.fd, 65536):
+                self.rest += data
+        except BlockingIOError:
+            pass  # that was all for now
+        *lines, self.rest = self.rest.split(b"\n")
+        return [line.decode(errors="replace").split(" ") for line in lines]
+
+    def close(self):
+        self.proc.terminate()
+        try:
+            self.proc.wait(0.5)
+        except Exception:
+            pass  # it also ends by itself once Live is gone
+        self.proc.stdout.close()
+
+
 class Abledump(ControlSurface):
     def __init__(self, c_instance):
         super().__init__(c_instance)
@@ -185,6 +226,7 @@ class Abledump(ControlSurface):
         self._pending = {}  # readers of chatty properties, held back so each is logged once per tick
         self._notes_due = {}  # (track id, slot) -> (time, clip): clips whose notes are to be dumped
         self._reading = False  # a snapshot is being read from a set that is listened to already
+        self._ports = None  # the helper that reads MIDI ports, while it runs
         self._ticks = 0
         os.makedirs(HOME, exist_ok=True)
         config = load_config(os.path.join(HOME, "config.json"))
@@ -206,10 +248,13 @@ class Abledump(ControlSurface):
             config=config,
         )
         self._try("bind", self._bind_all)
+        self._try("ports", self._start_ports, config["ports"])
         self.show_message("abledump: logging to " + self._log.path)
 
     def disconnect(self):
         self._unwatch()
+        if self._ports:
+            self._try("ports", self._ports.close)
         self._try("set", self._check_set)
         self.emit("end", ticks=self._ticks)
         self._log.close()
@@ -499,6 +544,59 @@ class Abledump(ControlSurface):
             notes=[[n.pitch, round(n.start_time, 4), round(n.duration, 4), round(n.velocity), n.mute] for n in notes],
         )
 
+    # --- MIDI ports --------------------------------------------------------
+
+    def _start_ports(self, wanted):
+        """Start the helper, if this install has one and the config wants ports read."""
+        if wanted is False or not os.path.exists(HELPER):
+            return
+        started = time.time()
+        self._ports = Ports([] if wanted is True else list(wanted))
+        self.emit("ports", ports=[], spawn_ms=round((time.time() - started) * 1000))
+
+    def _read_ports(self):
+        """Log what the MIDI ports sent since the last tick.
+
+        A note is logged each time. Of a stream of values (a controller, pressure, pitch bend)
+        only the last of the tick is, with n: how many messages it stands for. "at" is when the
+        port sent it, which is up to a tick before the line's "t".
+        """
+        ports = self._ports
+        notes, held, new = [], {}, False
+        for kind, *words in ports.lines():
+            if kind == "P" and words:
+                ports.names[words[0]] = " ".join(words[1:])
+                new = True
+            elif kind == "M":
+                try:
+                    at, (status, d1, d2) = float(words[0]), (int(word) for word in words[2:5])
+                except (ValueError, IndexError):
+                    continue  # not a whole line: the helper was cut off
+                what, channel = status & 0xF0, status & 15
+                where = {"port": ports.names.get(words[1]), "at": at, "channel": channel}
+                if what in (0x80, 0x90):
+                    notes.append({**where, "note": d1, "velocity": d2 if what == 0x90 else 0})
+                    continue
+                if what == 0xB0:
+                    key, value = ("cc", d1), {"cc": d1, "value": d2}
+                elif what == 0xA0:
+                    key, value = ("pressure", d1), {"note": d1, "pressure": d2}
+                elif what == 0xD0:
+                    key, value = ("pressure",), {"pressure": d1}
+                elif what == 0xE0:
+                    key, value = ("bend",), {"bend": (d2 << 7 | d1) - 8192}
+                else:
+                    key, value = ("program",), {"program": d1}
+                key = (words[1], channel, *key)
+                held[key] = {**where, **value, "n": held[key]["n"] + 1 if key in held else 1}
+        if new:
+            self.emit("ports", ports=list(dict.fromkeys(ports.names.values())))  # a name once
+        for event in sorted(notes + list(held.values()), key=lambda event: event["at"]):
+            self.emit("midi", **event)
+        if ports.proc.poll() is not None:
+            self._ports = None
+            self.emit("error", where="ports", msg="the helper ended: %r" % ports.proc.returncode)
+
     # --- called by Live ----------------------------------------------------
 
     def update_display(self):
@@ -509,6 +607,8 @@ class Abledump(ControlSurface):
 
     def _tick(self):
         self._check_set()
+        if self._ports:
+            self._try("ports", self._read_ports)
         pending, self._pending = self._pending, {}
         changes = [change for read in pending.values() if (change := self._try("pending", read))]
         if len(changes) > BURST:
