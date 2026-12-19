@@ -91,6 +91,9 @@ on the date it gives.
 
 - [x] **A reader that rebuilds the performance.** This is [ablebuild](https://github.com/ktamas77/ablebuild), a project of its own.
       It was made with a real log of 96 minutes and writes the performance into the Arrangement.
+      Since its 0.2.0 it also places what was played on the pads of a Drum Rack without
+      recording, from the `midi` and `pads` events, the `selected` track and the `type` of a
+      device.
 - [ ] **Where a playing clip is when the log begins.** The first snapshot says which clip plays on
       a track, not how far into its loop it is. ablebuild places such a clip from its start.
 - [ ] **Reading a large set in parts.** The loaded snapshot reads the whole set in one tick:
@@ -115,5 +118,7 @@ on the date it gives.
 
 ## Related projects
 
-- [ablebuild](https://github.com/ktamas77/ablebuild) rebuilds a performance in Arrangement View from a log and the saved set.
-- [ablesim](https://github.com/ktamas77/ablesim) is a 3D Push in the browser that plays along with the set.
+- [ablebuild](https://github.com/ktamas77/ablebuild) rebuilds a performance in Arrangement View from a log and the saved set,
+  with the pads of a Drum Rack that were played without recording.
+- [ablesim](https://github.com/ktamas77/ablesim) is a 3D Push in the browser that plays along with the set, in Session and
+  in Note mode.
