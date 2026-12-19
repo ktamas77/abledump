@@ -30,6 +30,19 @@ on the date it gives.
       restarted the script when the Push was back, so a new log began, and pads played after
       that were in it. The helper of the old log had the first messages of the returning Push
       before it ended.
+- [x] **The pads of a Drum Rack (0.7.0).** Seen on 2026-12-19 with a Push 3: a rack that showed
+      the pads from 68 recorded 68, 71, 80 and 83 for pads 36, 39, 60 and 63. Octave Up gave one
+      `pads` event, from 84, in the tick of the button, and the same pads then recorded 84, 87,
+      96 and 99. Octave Down gave one `pads` event too, a tenth of a second after the button.
+      A Drum Rack inside a Drum Rack had empty `pads`. The outer rack had them, its one chain had
+      an `in_note` of -1, and its pads recorded 36, 39, 48 and 51, then 52 after Octave Up and 36
+      after Octave Down. There was no `error` line. Not tried: a Drum Rack inside an Instrument
+      Rack, and the layouts 64 Pads and 16 Velocities.
+- [x] **The scale (0.7.0).** Seen on 2026-12-19: the first snapshot had `scale_intervals` as a
+      list and `scale_mode`. Choosing Minor on the Push gave a `song` event for `scale_name` and
+      one for `scale_intervals`, and Major gave both again. Live also called the listener of
+      `scale_intervals` when a clip began to record and when it ended, the scale unchanged. A
+      `song` event is now logged only when the value changed, and those lines were gone.
 - [ ] **The MIDI ports, with a keyboard or another controller (0.6.0).** It should be logged like
       the Push, under the name of its port. Not yet tried.
 - [x] **The `set` event.** Seen on 2026-12-19 with 0.2.1: saving an unsaved set gave two `set`
@@ -80,10 +93,14 @@ on the date it gives.
 - [x] **Everything done on the Push.** In 0.6.0, on macOS: a helper program reads the Push's own
       MIDI port (`Ableton Push 3 Live Port`) beside Live, and every other port. The script cannot
       read a port itself, because Live's Python has no `ctypes`, but it can start a program.
+- [x] **Pitches for the pads of a Drum Rack.** In 0.7.0: the rack's `pads` are the pitches of
+      the sixteen pads it shows.
 - [ ] **Pitches for the pads of a melodic layout.** A `midi` line has the pad, and the pitch
-      depends on the scale and layout chosen on the Push. A recorded clip has the pitches. For
-      what is played without recording, a reader would need the layout: perhaps from what Live
-      sends to the Push, which the helper does not read.
+      depends on the scale, the layout and the octave chosen on the Push. The log has the scale.
+      The layout and the octave are the Push's own, and no script can read them. A reader can
+      learn them from pads that were recorded: each gives one pad and its pitch. Or the pitches
+      can be had as played: a track that sends its MIDI to a virtual port, which the helper
+      reads like any other. Neither has been tried.
 - [ ] **The MIDI ports on Windows.** The helper is written for macOS.
 
 ## Not planned

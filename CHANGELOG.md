@@ -2,6 +2,26 @@
 
 Changes to abledump, newest first. Versions follow [semantic versioning](https://semver.org).
 
+## [0.7.0] - 2026-12-19
+
+What the pads of a Push play.
+
+### Added
+
+- A Drum Rack in a snapshot or in a `devices` event has `pads`: the pitches of the sixteen pads it
+  shows. A `pads` event follows when it shows other pads. With the `midi` events of 0.6.0 this
+  gives the pitch of a pad that was played on a Drum Rack and not recorded: the sixteen pads in
+  the lower left of a Push play them row by row.
+- Each chain of a Drum Rack has `in_note`, the pitch that plays it, so a pitch has the name of its
+  sound.
+- `scale_intervals` and `scale_mode` in the `song` of a snapshot and as `song` events, beside
+  `root_note` and `scale_name`: the key and the scale that a melodic layout of the pads follows.
+
+### Changed
+
+- A `song` event is logged only when the value changed. Live reports the scale again for every
+  clip that begins or ends recording, which gave `scale_intervals` lines with nothing changed.
+
 ## [0.6.0] - 2026-12-19
 
 What is played on a Push 3 or any other controller, recorded or not. macOS only.
@@ -142,6 +162,7 @@ First release.
 - Optional copy of the notes that arrive on the script's input port, as `midi` events.
 - `install.sh` for macOS, and a self-check that runs the script against a fake Live API.
 
+[0.7.0]: https://github.com/ktamas77/abledump/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/ktamas77/abledump/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/ktamas77/abledump/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/ktamas77/abledump/compare/v0.3.0...v0.4.0
