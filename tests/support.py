@@ -371,6 +371,10 @@ class Case(unittest.TestCase):
         """The log after one more tick. kind: only the events of that type."""
         if not self.script._log.file.closed:
             self.tick()
+        return self.logged(kind)
+
+    def logged(self, kind=None):
+        """The log as the last tick left it, for a test that counts its ticks."""
         with open(self.script._log.path) as f:
             log = [json.loads(line) for line in f]
         return [e for e in log if kind in (None, e["e"])]

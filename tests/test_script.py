@@ -46,7 +46,7 @@ class StartTest(DemoCase):
             live="12.4.17",
             set="demo",
             path="/sets/demo.als",
-            config={"host": None, "port": 9100, "params": True},
+            config={"host": None, "port": 9100, "params": True, "loaded_snapshot": True},
         )
 
     def test_the_file_is_named_after_the_start_time_and_the_set(self):
@@ -297,6 +297,214 @@ class ParamBurstTest(Case):
         self.song.set("tempo", 128.0)
         self.assertFields(self.last("song"), prop="tempo", value=128.0)
         self.assertEqual(len(self.events("params")), 1)
+
+
+class LoadedCase(Case):
+    """A set whose values arrive after the script has started, as Live does it when a set opens."""
+
+    config = {}
+
+    def setUp(self):
+        super().setUp()
+        self.params = [param("P%d" % i, 0.0) for i in range(abledump.BURST + 8)]
+        self.lead = track("Lead", [slot(clip("A")), slot()], [device("Synth", self.params)])
+        self.start(song([self.lead], [track("Reverb")]), **self.config)
+
+    def load(self, count=None, value=0.9):
+        """Parameters get their values, and a tick sees it."""
+        for p in self.params[:count]:
+            p.set("value", value)
+        self.tick()
+
+    def quiet(self, ticks):
+        for _ in range(ticks):
+            self.tick()
+
+    def loaded(self):
+        return [snapshot for snapshot in self.logged("snapshot") if snapshot.get("loaded")]
+
+    @staticmethod
+    def value(snapshot, i=0):
+        """The value of parameter i of the Synth in a snapshot."""
+        return snapshot["tracks"][0]["devices"][0]["params"][i][1]
+
+
+class LoadedSnapshotTest(LoadedCase):
+    def test_a_set_that_gets_its_values_is_logged_again_with_them(self):
+        self.load()
+        self.quiet(abledump.LOAD_QUIET)
+        first, second = self.logged("snapshot")
+        self.assertEqual((self.value(first), self.value(second)), (0.0, 0.9))
+        self.assertEqual(second["tracks"][0]["devices"][0]["params"][0], ["P0", 0.9, 0.0, 1.0])
+        self.assertIs(second["loaded"], True)
+
+    def test_the_first_snapshot_is_not_marked(self):
+        self.assertNotIn("loaded", self.last("snapshot"))
+
+    def test_it_comes_once_the_values_have_been_quiet_for_long_enough(self):
+        self.load()
+        self.quiet(abledump.LOAD_QUIET - 1)
+        self.assertEqual(self.loaded(), [])
+        self.quiet(1)
+        self.assertEqual(len(self.loaded()), 1)
+
+    def test_values_that_come_in_parts_put_it_off(self):
+        self.load(4)
+        self.quiet(abledump.LOAD_QUIET - 1)
+        self.load(8, 0.7)
+        self.quiet(abledump.LOAD_QUIET - 1)
+        self.assertEqual(self.loaded(), [])
+        self.quiet(1)
+        (snapshot,) = self.loaded()
+        self.assertEqual((self.value(snapshot, 0), self.value(snapshot, 7), self.value(snapshot, 8)), (0.7, 0.7, 0.0))
+
+    def test_a_set_is_logged_as_loaded_once(self):
+        self.load()
+        self.quiet(abledump.LOAD_QUIET)
+        self.load(value=0.2)
+        self.quiet(3 * abledump.LOAD_QUIET)
+        self.assertEqual(len(self.loaded()), 1)
+        self.assertEqual(len(self.logged("snapshot")), 2)
+
+    def test_a_listener_call_without_a_new_value_is_no_load(self):
+        for p in self.params:
+            p.fire("value")
+        self.tick()
+        self.quiet(3 * abledump.LOAD_QUIET)
+        self.assertEqual(len(self.logged("snapshot")), 1)
+
+    def test_a_few_values_are_a_load_too(self):
+        self.load(1)
+        self.quiet(abledump.LOAD_QUIET)
+        self.assertEqual(len(self.logged("param")), 1)
+        self.assertEqual(self.value(self.loaded()[0]), 0.9)
+
+    def test_it_follows_the_changes_in_the_log(self):
+        self.load()
+        self.quiet(abledump.LOAD_QUIET)
+        self.assertEqual([e["e"] for e in self.logged()], ["session", "snapshot", "params", "snapshot"])
+
+    def test_it_has_the_form_of_the_first_snapshot(self):
+        self.load()
+        self.quiet(abledump.LOAD_QUIET)
+        first, second = self.logged("snapshot")
+        self.assertEqual(set(second), set(first) | {"loaded", "ticks"})
+        self.assertEqual([t["id"] for t in second["tracks"]], ["t0", "r0", "master"])
+        self.assertEqual([set(t) for t in second["tracks"]], [set(t) for t in first["tracks"]])
+        self.assertEqual(second["tracks"][0]["clips"], first["tracks"][0]["clips"])
+        self.assertEqual(second["scenes"], first["scenes"])
+
+    def test_it_says_after_how_many_ticks_it_came(self):
+        self.quiet(5)
+        self.load()
+        self.quiet(abledump.LOAD_QUIET)
+        self.assertEqual(self.loaded()[0]["ticks"], 5 + 1 + abledump.LOAD_QUIET)
+
+    def test_it_only_reads_and_every_listener_stays_as_it_was(self):
+        watched = [self.song, self.song.view, self.lead, self.lead.clip_slots[0], self.lead.clip_slots[0].clip]
+        watched += [self.params[0], self.lead.mixer_device.volume, self.song.scenes[0], self.song.return_tracks[0]]
+        before = [{prop: list(cbs) for prop, cbs in o.listeners.items()} for o in watched]
+        count = listeners(self.song)
+        self.load()
+        self.quiet(abledump.LOAD_QUIET)
+        self.assertEqual(len(self.loaded()), 1)
+        for o, had in zip(watched, before, strict=True):
+            self.assertEqual({prop: len(cbs) for prop, cbs in o.listeners.items()}, {p: len(c) for p, c in had.items()})
+            for prop, cbs in had.items():
+                for now, then in zip(o.listeners[prop], cbs, strict=True):
+                    self.assertIs(now, then)  # not removed and added again
+        self.assertEqual(listeners(self.song), count)
+        first, second = self.logged("snapshot")
+        self.assertEqual(second["listeners"], first["listeners"])
+
+    def test_what_happens_after_it_is_logged_as_before(self):
+        self.load()
+        self.quiet(abledump.LOAD_QUIET)
+        self.params[0].set("value", 0.3)
+        self.assertFields(self.last("param"), track="t0", device="0", param="P0", value=0.3)
+        self.params[0].fire("value")  # Live calls a listener again with the same value: not a change
+        self.assertEqual(len(self.events("param")), 1)
+        self.lead.set("mute", True)
+        self.assertFields(self.last("track"), track="t0", prop="mute", value=True)
+        self.lead.clip_slots[1].clip = clip("Take")
+        self.lead.clip_slots[1].set("has_clip", True)
+        self.assertFields(self.last("clip_added"), track="t0", slot=1, name="Take")
+
+    def test_a_set_that_was_loaded_already_keeps_its_first_snapshot(self):
+        # the Control Surface was chosen while the set was open: nothing loads, and later a hand moves
+        self.quiet(abledump.LOAD_WAIT)
+        self.load()
+        self.quiet(3 * abledump.LOAD_QUIET)
+        self.assertEqual(len(self.logged("snapshot")), 1)
+
+    def test_a_load_that_begins_in_the_last_tick_of_the_wait_is_logged(self):
+        self.quiet(abledump.LOAD_WAIT - 1)
+        self.load()
+        self.quiet(abledump.LOAD_QUIET - 1)
+        self.assertEqual(self.loaded(), [])
+        self.quiet(1)
+        self.assertEqual(len(self.loaded()), 1)
+
+    def test_a_track_that_comes_in_the_same_tick_is_in_it_and_is_watched(self):
+        self.load()
+        self.quiet(abledump.LOAD_QUIET - 1)
+        cutoff = param("Cutoff")
+        new = track("Pad", [slot()], [device("Synth", [cutoff])])
+        self.song.tracks.append(new)
+        self.song.fire("tracks")
+        self.tick()
+        (snapshot,) = self.loaded()
+        self.assertEqual([t["id"] for t in snapshot["tracks"]], ["t0", "t1", "r0", "master"])
+        self.assertEqual([e["e"] for e in self.logged()][-2:], ["tracks", "snapshot"])
+        cutoff.set("value", 0.9)
+        self.assertFields(self.last("param"), track="t1", param="Cutoff")
+
+    def test_a_return_track_that_comes_while_the_set_loads_does_not_stop_it(self):
+        self.load()
+        self.song.return_tracks.append(track("Delay"))
+        self.song.fire("return_tracks")
+        self.quiet(abledump.LOAD_QUIET)
+        self.assertEqual([bool(s.get("loaded")) for s in self.logged("snapshot")], [False, False, True])
+        self.assertEqual([t["id"] for t in self.loaded()[0]["tracks"]], ["t0", "r0", "r1", "master"])
+
+    def test_a_set_that_cannot_be_read_is_an_error_and_the_listening_goes_on(self):
+        del self.params[3].min
+        self.load()
+        self.quiet(abledump.LOAD_QUIET)
+        self.assertFields(self.logged("error")[-1], where="loaded")
+        self.assertEqual(self.loaded(), [])
+        new = track("Pad", [slot()])
+        self.song.tracks.append(new)
+        self.song.fire("tracks")
+        self.tick()
+        self.assertGreater(listeners(new), 0)  # the script listens again: it is not left reading
+        new.set("mute", True)
+        self.assertFields(self.last("track"), track="t1", prop="mute")
+
+
+class LoadedSnapshotOffTest(LoadedCase):
+    config = {"loaded_snapshot": False}
+
+    def test_with_the_toggle_off_the_set_is_logged_once(self):
+        self.assertIs(self.last("session")["config"]["loaded_snapshot"], False)
+        self.load()
+        self.quiet(3 * abledump.LOAD_QUIET)
+        self.assertEqual(len(self.logged("snapshot")), 1)
+        self.assertEqual(len(self.logged("params")), 1)  # the values are in the log all the same
+
+
+class LoadedSnapshotMixerOnlyTest(LoadedCase):
+    config = {"params": False}
+
+    def test_with_only_the_mixer_watched_its_values_tell_of_a_load(self):
+        self.load()  # device parameters: not watched, so no load is seen
+        self.quiet(abledump.LOAD_QUIET)
+        self.assertEqual(self.loaded(), [])
+        self.lead.mixer_device.volume.set("value", 0.5)
+        self.tick()
+        self.quiet(abledump.LOAD_QUIET)
+        (snapshot,) = self.loaded()
+        self.assertEqual(snapshot["tracks"][0]["mixer"][0][:2], ["Volume", 0.5])
 
 
 class ParamsTopTest(DemoCase):

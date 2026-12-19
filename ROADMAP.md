@@ -21,6 +21,12 @@ These parts are covered by tests against a fake Live API. They have not yet run 
       few `params` events. With 0.2.1 a set of 23 tracks wrote 12,005 `param` lines in one second,
       six seconds after it was opened, and 3,874 of them repeated a value the log already had.
 
+- [ ] **The loaded snapshot (0.4.0).** Open a set, and start Live with its default set. A second
+      `snapshot` with `"loaded": true` should follow the `params` events, with the set's own tempo
+      and values. Its `ticks` and `bind_ms` say whether the wait of two seconds and the window of
+      a minute fit, and what the reading costs in a large set. Compare it with the first snapshot
+      to see what else a loading set changes without an event.
+
 ## Planned
 
 - [x] **A reader that rebuilds the performance.** This is [ablebuild](https://github.com/ktamas77/ablebuild), a project of its own.

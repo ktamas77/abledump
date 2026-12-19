@@ -144,6 +144,7 @@ has an event to send, so a restarted client gets its copy at the next event.
 | `host` | none | IP address of the client. Use an IP: a host name would make Live wait for DNS. |
 | `port` | `9100` | TCP port of the client. |
 | `params` | `true` | `true`: listen to every device parameter. `"top"`: skip devices inside rack chains. `false`: mixer only. |
+| `loaded_snapshot` | `true` | `true`: write a second snapshot once the set has loaded its values. `false`: only the one at the start. See [The set as it was loaded](#the-set-as-it-was-loaded). |
 
 The config is read when the script starts, which is when a set is opened or the Control Surface is
 chosen. The stream is plain text, so keep it on a network you trust.
@@ -155,7 +156,7 @@ Every line has `seq` (a counter), `t` (Unix time), `beat` (song time in beats) a
 | `e` | Fields | Meaning |
 |---|---|---|
 | `session` | `version`, `live`, `set`, `path`, `config` | First line of a log. `version` is the abledump version that wrote it. |
-| `snapshot` | `tempo`, `song`, `scenes`, `tracks` | The whole set: at the start, and again when a return track is added or removed. |
+| `snapshot` | `tempo`, `song`, `scenes`, `tracks`, `loaded` | The whole set: at the start, again with `"loaded": true` once the set has its saved values, and when a return track is added or removed. |
 | `tracks` | `order`, `added`, `removed` | Tracks were added, removed or moved: the ids of all tracks in their new order, each new track as in a snapshot, and the ids that are gone. |
 | `song` | `prop`, `value` | Transport and song settings: `is_playing`, `tempo`, `record_mode` (Arrangement record), `session_record`, `metronome` and more. |
 | `track` | `track`, `name`, `prop`, `value`, `clip` | `fired_slot_index`: a launch was pressed (-2 is the stop button, -1 none). `playing_slot_index`: the clip in that slot started (-2 stopped, -1 Arrangement recording with no Session clip). Also `arm`, `mute`, `solo`, `name`. |
@@ -180,10 +181,22 @@ newest `snapshot` or `tracks` event has the current order. Slots and scenes coun
 snapshot each track has its `id`, state, `mixer` parameters, `devices` tree and `clips` by slot,
 and each parameter is `[name, value, min, max]`.
 
-When Live starts with a set, the script starts before the set has finished loading. The first
-snapshot then has some values as they were before the load (a default tempo, macros at zero), and
-the loaded values follow within seconds as `song` and `params` events. Apply them in order and
-the state is right.
+### The set as it was loaded
+
+Live starts the script before a set has its saved values, both when Live starts with its default
+set and when you open a set. The first snapshot then has every track, device and clip, with
+values that are not the set's yet: a tempo of 120, macros at zero and still called `Macro 1`. The
+saved values follow within seconds as `song` and `params` events.
+
+Two seconds after the last of them abledump writes a second snapshot with `"loaded": true`. That
+is the set as it was loaded, before you touched it. It has the fields of the first one, and
+`ticks`: how many 100 ms ticks after the start it came.
+
+A log has no loaded snapshot when the set was open already (the Control Surface was chosen in a
+running set, so the first snapshot is right), when no parameter changed in the first minute, or
+with `"loaded_snapshot": false`. The first snapshot with the `song` and `params` events applied in
+order then gives the values. It does not give every name: an event has a macro under the name the
+set gave it, and the first snapshot has it as `Macro 1`.
 
 Parameters, tempo and clip settings are logged at most ten times a second. A parameter that only
 follows automation is not logged, because that automation is already in the set.
@@ -198,7 +211,8 @@ you change anything else.
 To read a log with your own code, or to let an agent do it, these are the rules:
 
 1. The first `snapshot` says what each track id is, and each `tracks` event adds the tracks that
-   came later. Apply the `params` events of the first seconds to get the set as it was loaded.
+   came later. The snapshot with `"loaded": true` is the set as it was loaded. In a log without
+   one, apply the `params` events of the first seconds to the first snapshot.
 2. Each `playing_slot_index` event places that slot's clip on that track at `beat`, until the
    next one on the same track. -2 ends it.
 3. `clip_added` and `notes` give the clips that did not exist in the saved set.
@@ -223,6 +237,9 @@ On a set with 130 devices and 3,656 parameters the script attaches 4,217 listene
 the set opens. Each `snapshot` event reports `listeners` and `bind_ms` for your set. After that it
 runs only when something changes, plus a tick every 100 ms that writes the file and feeds the
 stream. Network sends never block: if the client is slow or gone, Live does not wait for it.
+
+The loaded snapshot reads the set once more, a few seconds after it opened, and attaches nothing.
+Its `bind_ms` is the time that took.
 
 Adding a track attaches listeners to that track only, and the `tracks` event reports `listeners`
 and `bind_ms` for it. Up to 0.2.1 the whole set was bound again each time, which took 580 ms in

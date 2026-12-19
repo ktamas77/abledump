@@ -16,13 +16,14 @@ import time
 import Live
 from ableton.v2.control_surface import ControlSurface
 
-__version__ = "0.3.0"  # also in CHANGELOG.md
+__version__ = "0.4.0"  # also in CHANGELOG.md
 
 HOME = os.path.expanduser("~/abledump")
 DEFAULTS = {
     "host": None,  # IP of the machine that collects the stream. An IP: a name would block Live on DNS.
     "port": 9100,
     "params": True,  # True: every device parameter. "top": not inside rack chains. False: mixer only.
+    "loaded_snapshot": True,  # log the set again once it has loaded its values: see LOAD_WAIT
 }
 RETRY_S = 3  # seconds between connection attempts
 NOTES_QUIET_S = 1.0  # a clip's notes are dumped once they have not changed for this long
@@ -31,6 +32,16 @@ NOTES_QUIET_S = 1.0  # a clip's notes are dumped once they have not changed for 
 # macro with many targets), and a set that loaded moved 88 and 768. Count per device if one
 # control ever drives more than this.
 BURST = 32
+# Live starts the script before a set has its saved values: the first snapshot has every track and
+# device, with values that are not the set's yet (a tempo of 120, macros at 0). The values come
+# seconds later as parameter changes, in parts. Once they have been quiet for LOAD_QUIET ticks the
+# set is logged again, as it was loaded.
+# ponytail: a load is known by its parameter changes, so a set that loads without one (an empty
+# set) keeps its first snapshot. The numbers are from four loads: they began 2.3 s (5 tracks) and
+# 6.2 to 6.8 s (23 tracks) after the start, with parts up to 0.7 s apart. The snapshot says how
+# many ticks it came after, to set these by if a larger set needs more.
+LOAD_WAIT = 600  # ticks in which a load can begin: a minute
+LOAD_QUIET = 20  # ticks without a parameter change that end a load: two seconds
 
 # Changes of these are logged the moment they happen.
 SONG_PROPS = (
@@ -167,9 +178,13 @@ class Abledump(ControlSurface):
         self._dirty = set()  # what to bind again on the next tick: "all", "tracks", "scenes" or a track id
         self._pending = {}  # readers of chatty properties, held back so each is logged once per tick
         self._notes_due = {}  # (track id, slot) -> (time, clip): clips whose notes are to be dumped
+        self._reading = False  # a snapshot is being read from a set that is listened to already
+        self._ticks = 0
         os.makedirs(HOME, exist_ok=True)
         config = load_config(os.path.join(HOME, "config.json"))
         self._params = config["params"]
+        self._load_wait = LOAD_WAIT if config["loaded_snapshot"] else 0  # ticks left for a load to begin
+        self._load_quiet = 0  # ticks left until the load that began is over
         self._set = (get(self._song, "name"), get(self._song, "file_path"))  # both "" until the set is saved
         self._stamp = time.strftime("%Y%m%d-%H%M%S")
         self._log = Log(log_path(self._stamp, self._set[0]), config["host"], config["port"])
@@ -232,6 +247,8 @@ class Abledump(ControlSurface):
         def callback():
             self._try(prop, fn)
 
+        if self._reading:
+            return
         try:
             getattr(obj, "add_%s_listener" % prop)(callback)
             self._subs.setdefault(group, []).append((obj, prop, callback))
@@ -240,6 +257,8 @@ class Abledump(ControlSurface):
 
     def _unwatch(self, group=""):
         """Remove the listeners of a group and of the groups below it. "" removes all."""
+        if self._reading:
+            return
         for key in [k for k in self._subs if not group or k == group or k.startswith(group + "/")]:
             for obj, prop, callback in self._subs.pop(key):
                 try:
@@ -283,15 +302,27 @@ class Abledump(ControlSurface):
             lambda: self.emit("select", scene=list(song.scenes).index(song.view.selected_scene)),
         )
         self._name_tracks()
+        self._snapshot(started)
+
+    def _snapshot(self, started, **mark):
         self.emit(
             "snapshot",
-            tempo=song.tempo,
-            song=props(song, SONG_PROPS),
+            **mark,
+            tempo=self._song.tempo,
+            song=props(self._song, SONG_PROPS),
             scenes=self._bind_scenes(),
             tracks=[self._bind_track(tid) for tid in self._tracks],
             listeners=sum(len(subs) for subs in self._subs.values()),
             bind_ms=round((time.time() - started) * 1000),
         )
+
+    def _snapshot_loaded(self):
+        """Log the set as it was loaded. It is only read: the listeners stay as they are."""
+        self._reading = True
+        try:
+            self._snapshot(time.time(), loaded=True, ticks=self._ticks)
+        finally:
+            self._reading = False
 
     def _name_tracks(self):
         """Give each track of the set its id: the one it has, or the next that was never used.
@@ -477,7 +508,8 @@ class Abledump(ControlSurface):
             self._try("notes", self._dump_notes, *key, self._notes_due.pop(key)[1])
         dirty, self._dirty = self._dirty, set()
         if "all" in dirty:
-            return self._bind_all()
+            self._bind_all()
+            dirty = ()  # all of it is bound now
         if "tracks" in dirty:
             self._tracks_changed()
         if "scenes" in dirty:  # slots moved, and a duplicated scene brings clips that no has_clip announced
@@ -489,6 +521,16 @@ class Abledump(ControlSurface):
         for tid in dirty:
             if tid in self._tracks:  # not "tracks" or "scenes", and not a track that is gone
                 self.emit("devices", track=tid, devices=self._bind_devices(tid))
+        # Last in the tick, so that it has the tracks and devices that came with this tick.
+        self._ticks += 1
+        if changes and self._load_wait:
+            self._load_quiet = LOAD_QUIET  # the set is loading, or still is
+        elif self._load_quiet:
+            self._load_quiet -= 1
+            if not self._load_quiet:
+                self._load_wait = 0  # one load for each log
+                self._try("loaded", self._snapshot_loaded)
+        self._load_wait = max(self._load_wait - 1, 0)
 
     def build_midi_map(self, midi_map_handle):
         """Ask for a copy of every note that arrives on our input port. The track still gets the note."""
