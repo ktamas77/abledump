@@ -327,7 +327,8 @@ follows automation is not logged, because that automation is already in the set.
 abledump records; it does not rebuild. [ablebuild](https://github.com/ktamas77/ablebuild) does:
 it reads a log and the set you saved afterwards, and writes a new set with the performance in
 Arrangement View. It takes the clips from the set, so **save the set when you are done**, before
-you change anything else.
+you change anything else. Pads of a Drum Rack that you played without recording are in the new
+set too: on tracks of their own after the others, switched off until you want them.
 
 To read a log with your own code, or to let an agent do it, these are the rules:
 
@@ -404,9 +405,16 @@ uploads nothing: to keep logs in a cloud, sync `~/abledump` with the tool you al
 Two programs read what abledump writes:
 
 - [ablebuild](https://github.com/ktamas77/ablebuild) rebuilds a performance in Arrangement View from a log and the saved set:
-  every clip where it played, every control you moved as automation. One Python file.
+  every clip where it played, every control you moved as automation, and the pads of a Drum
+  Rack that you played without recording. One Python file.
 - [ablesim](https://github.com/ktamas77/ablesim) is a 3D Push in the browser that plays along with the set, live from the
-  stream or replayed from a log. Its background is transparent, for OBS.
+  stream or replayed from a log. Its pads show the clip grid or the Drum Rack you play, as the
+  Push does. Its background is transparent, for OBS.
+
+Both run their tests on
+[a sample log](https://github.com/ktamas77/ablesim/blob/main/samples/abledump-0.7.jsonl): a
+session of five minutes with a Push 3 as abledump 0.7 wrote it, with every name made up. It
+shows what a log looks like without recording one.
 
 ## Development
 
