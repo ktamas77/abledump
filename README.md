@@ -6,7 +6,7 @@
 
 abledump is a remote script that writes down what happens in a Live Set while you perform: which
 clips you launched and when, what you recorded, the notes in the new clips, every knob and macro
-you moved. The log is plain JSON lines, made so that an AI agent or your own script can rebuild the
+you moved, and on a Mac every pad, key and button you pressed. The log is plain JSON lines, made so that an AI agent or your own script can rebuild the
 performance in Arrangement View from the set's clips plus the log.
 
 ```jsonl
@@ -36,6 +36,7 @@ optionally to another machine while you play.
 flowchart LR
     P[Push, mouse, any controller] --> L[Ableton Live]
     L -- "Live Object Model listeners" --> A[abledump]
+    P -- "MIDI ports, on macOS" --> H[midi-helper] --> A
     A --> F[("~/abledump/*.jsonl")]
     F -- "TCP, replayed on reconnect" --> C["ablesim, or your own client"]
     F --> R["ablebuild, or an AI agent, rebuilds the arrangement"]
@@ -44,6 +45,10 @@ flowchart LR
 The script listens to Live, not to the controller, so it logs an action whatever caused it. It
 runs inside Live as a Control Surface: one Python file, standard library only, no threads, and
 nothing else to start before a show.
+
+On macOS it also listens to the controllers. Live shows a script what changed in the set, not
+which pad or key was pressed, so the script starts a small helper program that reads the Mac's
+MIDI ports beside Live. See [What you play, recorded or not](#what-you-play-recorded-or-not).
 
 ## What it logs
 
@@ -57,6 +62,8 @@ nothing else to start before a show.
 - Volume, pan, sends and every device parameter, rack macros included
 - Tracks, scenes and devices that are added, removed or moved
 - A full snapshot of the set at the start, so the log can be read on its own
+- On macOS, what every MIDI port sends: the pads, keys, buttons and encoders of a Push or any
+  other controller, recorded or not, each line with the name of its port
 
 ## Install
 
@@ -74,12 +81,17 @@ Either way the script finds your User Library, wherever you keep it, and links i
 `Remote Scripts`. The link points at Homebrew's `opt` folder or at your clone, not at one version,
 so `brew upgrade` or `git pull` is all an update needs. Restart Live afterwards, to be sure it
 loads the new version.
+
+Both also build `midi-helper`, the program that reads the MIDI ports, from `midi.swift` on your
+Mac. That needs Apple's developer tools, which Homebrew has installed already
+(`xcode-select --install` otherwise). After a `git pull` that changed `midi.swift`, run
+`install.sh` again. Without the helper everything else is still logged.
 On Windows, copy the inner `abledump` folder (the one with `__init__.py`) into
 `Documents\Ableton\User Library\Remote Scripts`.
 
 Restart Live, then choose **abledump** as a Control Surface in Settings > Link, Tempo & MIDI.
-Leave Output at None. Input can stay at None too, but then the
-[notes you play without recording](#notes-you-play-without-recording) are not logged.
+Leave Input and Output at None. On Windows, where there is no helper, Input is the way to log
+[what you play without recording](#without-the-helper-the-input-port).
 
 From then on every set you open gets its own log: `~/abledump/<date>-<time> <set name>.jsonl`.
 
@@ -91,32 +103,90 @@ From then on every set you open gets its own log: `~/abledump/<date>-<time> <set
 - **Starting and stopping playback.** The same log goes on, with `song` events for `is_playing`.
 - **Changing a Control Surface setting.** Live restarts every control surface script, so the log
   ends and a new one begins for the same set.
+- **Plugging in a Push.** Live restarts the scripts then too: the same happened when a Push 3 was
+  unplugged and plugged in again during a set. Its pads were in the new log.
 - **A crash.** The log has no `end` line. The file is written every 100 ms, so at most the last
   tick is missing.
 
 Developed and tested on Live 12.4 on macOS. On Windows the tests pass, but the script has not been
 run in Live there. Live 11 has not been tried.
 
-## Notes you play without recording
+## What you play, recorded or not
 
-**By default these are not in the log.** abledump reads clips, so it has every note you record.
-A part you play over the running clips without recording it reaches no clip, and with Input at
-None the script never sees it. If the log should hold everything you played, give abledump an
-Input port:
+abledump reads clips, so it has every note you record, with its pitch and its place in the clip.
+What it cannot get from Live is the playing itself: a part you play over the running clips without
+recording it reaches no clip, and Live tells a script neither which pad was pressed nor how hard.
+
+On macOS the script therefore starts `midi-helper` when a set opens. The helper reads every MIDI
+port of the Mac beside Live, which keeps using them as before, and the script logs each message
+as a `midi` event:
+
+```jsonl
+{"seq":41,"t":1797696215.545,"beat":96.42,"e":"midi","port":"Ableton Push 3 Live Port","at":1797696215.524,"channel":5,"note":53,"velocity":59}
+{"seq":42,"t":1797696215.645,"beat":96.63,"e":"midi","port":"Ableton Push 3 Live Port","at":1797696215.631,"channel":5,"pressure":88,"n":6}
+{"seq":43,"t":1797696215.645,"beat":96.63,"e":"midi","port":"Ableton Push 3 Live Port","at":1797696215.633,"channel":5,"cc":74,"value":32,"n":4}
+{"seq":44,"t":1797696215.745,"beat":96.85,"e":"midi","port":"Ableton Push 3 Live Port","at":1797696215.702,"channel":5,"note":53,"velocity":0}
+```
+
+- `port` is the name of the port the message came from, so a Push, a keyboard and a virtual port
+  are told apart. A `ports` event lists the ports that are read, at the start and again when one
+  is plugged in.
+- `at` is when the port sent the message. `t` and `beat` are when the script wrote the line, at
+  its next tick: up to 100 ms later, and 0.4 s at most in three sessions.
+- Every note-on and note-off is logged. Of a stream of values (a controller, pressure, pitch bend)
+  only the last one of each tick is, with `n`: how many messages it stands for.
+- Clock and sysex are left out.
+
+Nothing has to be set in Live: leave Input at None.
+
+**What a Push 3 sends**, on its `Live Port`, as seen with Live 12.4:
+
+| What you do | In the log |
+|---|---|
+| Press a pad | `note` 36 to 99 with `velocity`, on a channel from 1 to 15 that the press keeps until it ends. Pad 36 is the lower left one, and a row is 8 pads. |
+| Press harder, slide | `pressure`, `cc` 74 and `bend` on the channel of that press. |
+| Touch an encoder | `note` 0 to 10 on channel 0. |
+| Turn an encoder | `cc` 71 to 78 on channel 0 for the eight above the display. The `value` is a step, not a position: 1 and up to the right, 127 and down to the left. What it changed in Live is a `param` event. |
+| Touch the touch strip | `note` 12 and `bend` on channel 0. |
+| Press a button | a `cc` of its own on channel 0, 127 when pressed and 0 when let go: 85 is Play and 86 is Record. |
+
+**These are pad numbers, not pitches.** With a Drum Rack the sixteen pads in the lower left play
+the rack's sixteen visible pads, row by row, so they can be mapped: in one rack pad 36 was pitch
+52 and pad 39 was 55, pad 44 in the row above was 56, and pad 63 in the fourth row was 67. In a
+melodic layout the pitch of a pad depends on the scale, the layout and the octave chosen on the
+Push, and abledump does not log those. And what the hands do is not what Live records: with Repeat on, 11 presses
+became 20 notes. A recorded clip has the notes as Live played them, in its `notes` event; the
+`midi` lines add how they were played.
+
+When eight pads were recorded into a clip, the log had both. Each recorded note had the velocity
+of its pad, and began 0.02 to 0.06 beats (9 to 30 ms at 128 bpm) after the time that
+[rule 6](#rebuilding-a-performance) gives for the pad.
+
+`ports` in [`config.json`](#stream-it-to-another-machine) chooses the ports: `true` for all of
+them, a list like `["Push"]` for those whose names contain one of its entries, `false` for none.
+
+Seen with a Push 3. A keyboard on a port of its own should be logged the same way, and has not
+been tried.
+
+### Without the helper: the Input port
+
+On Windows, or with `"ports": false`, the script has only what Live gives it, and that is the
+notes of one port:
 
 1. In Settings > Link, Tempo & MIDI, set **Input** on the abledump row to the port your notes
    arrive on. Leave Output at None.
    - A keyboard or pad controller: its own port.
    - Push 3: there is no such port. The list offers the Push's User Port and External Port, not
-     `FromPush`, and neither sends anything while you play the pads. See [Limits](#limits).
+     `FromPush`, and neither sends anything while you play the pads.
 2. Play a note on an armed track. You should still hear it, and the log should get `midi` lines.
 
 The script asks Live for a copy of every note-on and note-off on that port without consuming
-them, so the track should still get the notes.
+them, so the track should still get the notes. These `midi` lines have no `port` and no `at`,
+and only notes are logged: no pressure, pitch bend or controllers.
 
-**With a keyboard or a pad controller this part has not yet been run in Live. Do step 2 before a
-set you care about.** Only notes are logged: no pressure, pitch bend or controllers. A port that
-sends pad numbers gives pad numbers in the log, not pitches.
+**This part has not yet been run in Live with a keyboard. Do step 2 before a set you care
+about.** With the helper running, leave Input at None: a port that is also the Input has its
+notes in the log twice, once with `port` and once without.
 
 ## Stream it to another machine
 
@@ -146,6 +216,7 @@ has an event to send, so a restarted client gets its copy at the next event.
 | `params` | `true` | `true`: listen to every device parameter. `"top"`: skip devices inside rack chains. `false`: mixer only. |
 | `driven_params` | `false` | `false`: a parameter that a macro or a Max for Live device moves is not logged, only the macro. `true`: it is, with one more line for each target of a macro. |
 | `loaded_snapshot` | `true` | `true`: write a second snapshot once the set has loaded its values. `false`: only the one at the start. See [The set as it was loaded](#the-set-as-it-was-loaded). |
+| `ports` | `true` | macOS. `true`: log what every MIDI port sends. A list, like `["Push", "Keys"]`, or one name: only the ports whose names contain one of these. `false`: none, and no helper is started. See [What you play, recorded or not](#what-you-play-recorded-or-not). |
 
 The config is read when the script starts, which is when a set is opened or the Control Surface is
 chosen. The stream is plain text, so keep it on a network you trust.
@@ -170,7 +241,8 @@ Every line has `seq` (a counter), `t` (Unix time), `beat` (song time in beats) a
 | `scenes` | `scenes`, `clips` | Scenes were added, removed or moved: the new scene names and clip grid. |
 | `devices` | `track`, `devices` | A track's devices changed: its new device tree. |
 | `select` | `track` or `scene` | The selection moved. |
-| `midi` | `channel`, `note`, `velocity` | A note arrived on the script's input port. Velocity 0 is note-off. |
+| `midi` | `port`, `at`, `channel`, and `note` with `velocity`, `cc` with `value`, `pressure` (with `note` if it is for one key), `bend` or `program`; `n` | A MIDI port sent a message. Velocity 0 is note-off, `bend` is -8192 to 8191, channels count from 0. `n` is on everything but notes: the messages of that tick this line stands for. A line without `port` is a note from the script's own Input port. See [What you play, recorded or not](#what-you-play-recorded-or-not). |
+| `ports` | `ports`, `spawn_ms` | The names of the MIDI ports that are read from now on. The first one, when the helper is started, has none yet and says in `spawn_ms` what starting it took. |
 | `error` | `where`, `msg` | Something the script could not read. Logging goes on. |
 | `set` | `name`, `path` | The set was saved under a new name. A first save gives two lines: the name, then the path. |
 | `end` | `ticks` | Last line of a log: the set was closed, Live quit, or the script was restarted. `ticks` is how often Live called the script: ten times a second, less while it is busy. |
@@ -234,16 +306,21 @@ To read a log with your own code, or to let an agent do it, these are the rules:
 4. `param` events are automation breakpoints for that parameter. A `params` event is a load.
 5. `song` events give tempo changes and when the transport stopped and started. `beat` can jump
    back when playback is restarted, so use `t` to order the parts.
+6. `midi` events are the playing itself. A note was played at `at`, which is `t - at` seconds
+   before the `beat` of its line: at beat `beat - (t - at) * tempo / 60` while the set plays.
+   They say which pad or key, not which pitch: for what Live made of them, read the `notes` of
+   the clips.
 
 ## Limits
 
-- **Notes that are played but not recorded** are logged only if abledump has an Input port. With
-  a keyboard that part has not yet been run in Live, and Push 3 has no port to give it. See
-  [Notes you play without recording](#notes-you-play-without-recording).
-- **Push 3: pads, buttons and encoders.** The script cannot read them: Live gives a Control
-  Surface no port that carries them. What they change in Live is logged, so a recorded clip has
-  its notes. Another program can read them from the Push's own MIDI port: see the
-  [roadmap](ROADMAP.md).
+- **Notes that are played but not recorded** are logged as the pads or keys that were pressed,
+  not as pitches, and on macOS only. On Windows they are logged only if abledump has an Input
+  port, which a Push 3 cannot give it. See
+  [What you play, recorded or not](#what-you-play-recorded-or-not).
+- **MIDI ports.** Pressure, slide, pitch bend and controllers are logged once a tick, not every
+  message. Sysex is not logged, so neither is what Live draws on the Push's display and pads.
+- **The helper.** macOS only, and built on your Mac when you install. If it cannot be started or
+  ends, the log gets an `error` line and everything else is logged as before.
 - **Modulated parameters.** A parameter that Live reports as taken over is not logged. A macro's
   target is one, as seen in Live. One that a Max for Live device controls should be another, which
   has not been tried. A parameter that is only modulated may still be logged ten times a second
@@ -270,10 +347,18 @@ Adding a scene binds every clip slot again, and adding a device binds that track
 The `scenes` and `devices` events report `listeners` and `bind_ms` too: 2 ms and 34 ms in a set of
 4 tracks and 101 scenes.
 
+The helper for the MIDI ports was started in 1 to 3 ms, and Live did not wait for more: the
+script reads what the helper has printed at each tick and never waits for it. The helper took
+7 MB of memory and half a percent of one core while pads were played. It ends when the log ends,
+and by itself if Live is gone. Pads are what fills a log: a press on a Push 3 wrote 2 to 3 KB,
+most of it the `pressure` and slide lines of every tick it was held, and 34 presses in a minute
+wrote 120 KB. A list in `ports` that leaves the port out, or `false`, stops that.
+
 ## What is in a log
 
-Track, clip, scene and device names, the path of the set and of recorded audio files, and
-everything you played into clips. It stays on your machine unless you set `host`. abledump
+Track, clip, scene and device names, the path of the set and of recorded audio files,
+everything you played into clips, and on macOS the names of the Mac's MIDI ports and what they
+sent, a virtual port that another program writes to included. It stays on your machine unless you set `host`. abledump
 uploads nothing: to keep logs in a cloud, sync `~/abledump` with the tool you already use.
 
 ## Related projects
@@ -289,11 +374,12 @@ Two programs read what abledump writes:
 
     python3.11 -m unittest discover -s tests
 
-runs the tests: the script against a fake Live API, and the stream against real TCP sockets. They
-need nothing but Python. Live 12 embeds Python 3.11. Changes are listed in
+runs the tests: the script against a fake Live API, the stream against real TCP sockets, and the
+MIDI ports with a small script in the helper's place. They need nothing but Python. On a Mac
+where `install.sh` has built the helper, one more test starts the real one. Live 12 embeds Python 3.11. Changes are listed in
 [CHANGELOG.md](CHANGELOG.md).
 
-CI runs the tests on Linux, macOS and Windows, and lints with `ruff check`, `ruff format --check`,
+CI runs the tests on Linux, macOS and Windows, builds the helper on macOS, and lints with `ruff check`, `ruff format --check`,
 `shellcheck` and `actionlint`.
 
 A release is made by a pull request that raises `__version__` and adds the entry to

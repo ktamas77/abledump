@@ -323,6 +323,25 @@ class Client:
 # --- the base test case ----------------------------------------------------
 
 
+REAL_HELPER = abledump.HELPER  # the helper as install.sh builds it, if this checkout has it
+
+
+class FakePorts:
+    """In place of the helper: each call of lines() gives the next batch of the lines it was made with."""
+
+    def __init__(self, *batches):
+        self.batches = list(batches)
+        self.names = {}
+        self.proc = Obj(poll=lambda: None, returncode=None)
+        self.closed = False
+
+    def lines(self):
+        return [line.split(" ") for line in (self.batches.pop(0) if self.batches else [])]
+
+    def close(self):
+        self.closed = True
+
+
 class Case(unittest.TestCase):
     """A temporary ~/abledump, a clock that stands still, and no waiting for notes or retries."""
 
@@ -332,6 +351,7 @@ class Case(unittest.TestCase):
         self.home = home.name
         self.clock = Clock()
         self.set("HOME", self.home)
+        self.set("HELPER", os.path.join(self.home, "no-helper"))  # no test starts the real one by chance
         self.set("NOTES_QUIET_S", 0)
         self.set("RETRY_S", 0)
         self.set("time", self.clock)
