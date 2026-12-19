@@ -16,7 +16,7 @@ import time
 import Live
 from ableton.v2.control_surface import ControlSurface
 
-__version__ = "0.7.0"  # also in CHANGELOG.md
+__version__ = "0.8.0"  # also in CHANGELOG.md
 
 HOME = os.path.expanduser("~/abledump")
 DEFAULTS = {
@@ -86,6 +86,17 @@ def get(obj, name, default=None):
         return getattr(obj, name)
     except Exception:
         return default
+
+
+TYPES = {1: "instrument", 2: "audio_effect", 4: "midi_effect"}  # Device.type, as the Live Object Model numbers it
+
+
+def device_type(device):
+    """What Live says a device is: instrument, audio_effect or midi_effect. None if it does not say."""
+    try:
+        return TYPES.get(int(device.type))
+    except Exception:
+        return None
 
 
 def same(a, b):
@@ -376,10 +387,21 @@ class Abledump(ControlSurface):
             **mark,
             tempo=self._song.tempo,
             song=song_props(self._song),
+            selected=self._selected(),
             scenes=self._bind_scenes(),
             tracks=[self._bind_track(tid) for tid in self._tracks],
             **self._cost(started),
         )
+
+    def _selected(self):
+        """The selected track and scene, for a snapshot: a `select` event only tells of a change."""
+        view = self._song.view
+        scene = get(view, "selected_scene")
+        found = {
+            "track": self._track_id(get(view, "selected_track")),
+            "scene": next((i for i, other in enumerate(self._song.scenes) if same(other, scene)), None),
+        }
+        return {key: value for key, value in found.items() if value is not None}
 
     def _cost(self, started):
         """What a binding took, for its event: the listeners we now hold, and the time since started."""
@@ -519,6 +541,8 @@ class Abledump(ControlSurface):
             for i, device in enumerate(devices):
                 here = "%s%d" % (path, i)
                 info = {"device": here, "name": device.name, "class": get(device, "class_name")}
+                if device_type(device):  # the instrument of a track is the device that its notes play
+                    info["type"] = device_type(device)
                 if self._params is True or (self._params == "top" and not path):
                     info["params"] = [
                         self._watch_param(group, p, track=tid, device=here, device_name=device.name)

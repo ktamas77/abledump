@@ -2,6 +2,16 @@
 
 Changes to abledump, newest first. Versions follow [semantic versioning](https://semver.org).
 
+## [0.8.0] - 2026-12-19
+
+### Added
+
+- A snapshot has `selected`: the `track` and the `scene` that were selected when it was taken.
+  Until now a log only had the selection once it moved, so a reader did not know which track the
+  first notes of a set were played on.
+- A device in the tree has its `type`: `instrument`, `audio_effect` or `midi_effect`, as Live
+  gives it. A reader can now tell which device of a track its notes play.
+
 ## [0.7.0] - 2026-12-19
 
 What the pads of a Push play.
@@ -162,6 +172,7 @@ First release.
 - Optional copy of the notes that arrive on the script's input port, as `midi` events.
 - `install.sh` for macOS, and a self-check that runs the script against a fake Live API.
 
+[0.8.0]: https://github.com/ktamas77/abledump/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/ktamas77/abledump/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/ktamas77/abledump/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/ktamas77/abledump/compare/v0.4.0...v0.5.0

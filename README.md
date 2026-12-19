@@ -258,7 +258,7 @@ Every line has `seq` (a counter), `t` (Unix time), `beat` (song time in beats) a
 | `e` | Fields | Meaning |
 |---|---|---|
 | `session` | `version`, `live`, `set`, `path`, `config` | First line of a log. `version` is the abledump version that wrote it. |
-| `snapshot` | `tempo`, `song`, `scenes`, `tracks`, `loaded` | The whole set: at the start, again with `"loaded": true` once the set has its saved values, and when a return track is added or removed. |
+| `snapshot` | `tempo`, `song`, `selected`, `scenes`, `tracks`, `loaded` | The whole set: at the start, again with `"loaded": true` once the set has its saved values, and when a return track is added or removed. |
 | `tracks` | `order`, `added`, `removed` | Tracks were added, removed or moved: the ids of all tracks in their new order, each new track as in a snapshot, and the ids that are gone. |
 | `song` | `prop`, `value` | Transport and song settings: `is_playing`, `tempo`, `record_mode` (Arrangement record), `session_record`, `metronome`, the key and scale (`root_note`, `scale_name`, `scale_intervals`, `scale_mode`) and more. |
 | `track` | `track`, `name`, `prop`, `value`, `clip` | `fired_slot_index`: a launch was pressed (-2 is the stop button, -1 none). `playing_slot_index`: the clip in that slot started (-2 stopped, -1 Arrangement recording with no Session clip). Also `arm`, `mute`, `solo`, `name`. |
@@ -271,7 +271,7 @@ Every line has `seq` (a counter), `t` (Unix time), `beat` (song time in beats) a
 | `scenes` | `scenes`, `clips` | Scenes were added, removed or moved: the new scene names and clip grid. |
 | `devices` | `track`, `devices` | A track's devices changed: its new device tree. |
 | `pads` | `track`, `device`, `pads` | A Drum Rack shows other pads: the pitches of the sixteen it shows now. See [From pads to pitches](#from-pads-to-pitches). |
-| `select` | `track` or `scene` | The selection moved. |
+| `select` | `track` or `scene` | The selection moved. Where it was before the first of these is the `selected` of the snapshot. |
 | `midi` | `port`, `at`, `channel`, and `note` with `velocity`, `cc` with `value`, `pressure` (with `note` if it is for one key), `bend` or `program`; `n` | A MIDI port sent a message. Velocity 0 is note-off, `bend` is -8192 to 8191, channels count from 0. `n` is on everything but notes: the messages of that tick this line stands for. A line without `port` is a note from the script's own Input port. See [What you play, recorded or not](#what-you-play-recorded-or-not). |
 | `ports` | `ports`, `spawn_ms` | The names of the MIDI ports that are read from now on. The first one, when the helper is started, has none yet and says in `spawn_ms` what starting it took. |
 | `error` | `where`, `msg` | Something the script could not read. Logging goes on. |
@@ -284,7 +284,9 @@ it moves, a new track gets the next number, and the id of a deleted track is not
 newest `snapshot` or `tracks` event has the current order. Slots and scenes count from 0. In a
 snapshot each track has its `id`, state, `mixer` parameters, `devices` tree and `clips` by slot,
 and each parameter is `[name, value, min, max]`. A Drum Rack in the tree has `pads`, and its
-chains have `in_note`.
+chains have `in_note`. A device has its `type` as Live gives it: `instrument`, `audio_effect` or
+`midi_effect`. The instrument is the device that the notes of its track play. A snapshot also has `selected`: the `track` and the `scene` that were
+selected when it was taken. The selected track is the one a Push plays.
 
 ### The set as it was loaded
 
@@ -342,7 +344,9 @@ To read a log with your own code, or to let an agent do it, these are the rules:
    before the `beat` of its line: at beat `beat - (t - at) * tempo / 60` while the set plays.
    They say which pad or key, not which pitch: for what Live made of them, read the `notes` of
    the clips. For the pads of a Drum Rack the pitch follows from its `pads`: see
-   [From pads to pitches](#from-pads-to-pitches).
+   [From pads to pitches](#from-pads-to-pitches). A Push plays the selected track: the `selected`
+   of the snapshot, then each `select` after it. Its notes go to the device of that track whose
+   `type` is `instrument`.
 
 ## Limits
 

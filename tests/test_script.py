@@ -149,6 +149,9 @@ class SongTest(DemoCase):
         self.d.song.view.set("selected_scene", self.d.song.scenes[1])
         self.assertFields(self.last("select"), scene=1)
 
+    def test_a_snapshot_of_a_set_with_nothing_selected_says_so(self):
+        self.assertEqual(self.last("snapshot")["selected"], {})  # the demo set starts with nothing selected
+
     def test_tracks_selected_within_one_tick_are_logged_once_with_the_last(self):
         for selected in (self.d.drums, self.d.reverb, self.d.bass):
             self.d.song.view.set("selected_track", selected)
@@ -269,6 +272,26 @@ class ParamTest(DemoCase):
     def test_the_master_volume_is_logged(self):
         self.d.song.master_track.mixer_device.volume.set("value", 0.5)
         self.assertFields(self.last("param"), track="master", device="mixer", param="Volume")
+
+
+class SelectedTest(Case):
+    def test_a_snapshot_has_what_is_selected_when_it_is_taken(self):
+        d = demo()
+        d.song.view.set("selected_track", d.drums)
+        d.song.view.set("selected_scene", d.song.scenes[1])
+        self.start(d.song)
+        self.assertEqual(self.last("snapshot")["selected"], {"track": "t1", "scene": 1})
+
+
+class DeviceTypeTest(Case):
+    def test_a_device_has_the_type_that_live_gives_it(self):
+        arp, synth, echo, odd = device("Arp"), device("Synth"), device("Echo"), device("Odd")
+        arp.type, synth.type, echo.type, odd.type = 4, 1, 2, 0
+        self.start(song([track("Lead", devices=[arp, synth, echo, odd, device("Old")])]))
+        (lead,) = [t for t in self.last("snapshot")["tracks"] if t["id"] == "t0"]
+        self.assertEqual(
+            [d.get("type") for d in lead["devices"]], ["midi_effect", "instrument", "audio_effect", None, None]
+        )
 
 
 class ParamBurstTest(Case):
