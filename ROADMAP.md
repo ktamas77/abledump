@@ -43,6 +43,8 @@ on the date it gives.
       one for `scale_intervals`, and Major gave both again. Live also called the listener of
       `scale_intervals` when a clip began to record and when it ended, the scale unchanged. A
       `song` event is now logged only when the value changed, and those lines were gone.
+- [ ] **The selection in a snapshot (0.8.0).** See that the first snapshot has `selected` with
+      the track and the scene that Live shows as selected, and that no `error` line names it.
 - [ ] **The MIDI ports, with a keyboard or another controller (0.6.0).** It should be logged like
       the Push, under the name of its port. Not yet tried.
 - [x] **The `set` event.** Seen on 2026-12-19 with 0.2.1: saving an unsaved set gave two `set`

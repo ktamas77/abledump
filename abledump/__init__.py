@@ -16,7 +16,7 @@ import time
 import Live
 from ableton.v2.control_surface import ControlSurface
 
-__version__ = "0.7.0"  # also in CHANGELOG.md
+__version__ = "0.8.0"  # also in CHANGELOG.md
 
 HOME = os.path.expanduser("~/abledump")
 DEFAULTS = {
@@ -376,10 +376,21 @@ class Abledump(ControlSurface):
             **mark,
             tempo=self._song.tempo,
             song=song_props(self._song),
+            selected=self._selected(),
             scenes=self._bind_scenes(),
             tracks=[self._bind_track(tid) for tid in self._tracks],
             **self._cost(started),
         )
+
+    def _selected(self):
+        """The selected track and scene, for a snapshot: a `select` event only tells of a change."""
+        view = self._song.view
+        scene = get(view, "selected_scene")
+        found = {
+            "track": self._track_id(get(view, "selected_track")),
+            "scene": next((i for i, other in enumerate(self._song.scenes) if same(other, scene)), None),
+        }
+        return {key: value for key, value in found.items() if value is not None}
 
     def _cost(self, started):
         """What a binding took, for its event: the listeners we now hold, and the time since started."""

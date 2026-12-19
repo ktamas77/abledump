@@ -149,6 +149,14 @@ class SongTest(DemoCase):
         self.d.song.view.set("selected_scene", self.d.song.scenes[1])
         self.assertFields(self.last("select"), scene=1)
 
+    def test_a_snapshot_has_what_is_selected_when_it_is_taken(self):
+        self.assertEqual(self.events("snapshot")[0]["selected"], {})  # the demo set starts with nothing selected
+        d = demo()
+        d.song.view.set("selected_track", d.drums)
+        d.song.view.set("selected_scene", d.song.scenes[1])
+        self.start(d.song)
+        self.assertEqual(self.last("snapshot")["selected"], {"track": "t1", "scene": 1})
+
     def test_tracks_selected_within_one_tick_are_logged_once_with_the_last(self):
         for selected in (self.d.drums, self.d.reverb, self.d.bass):
             self.d.song.view.set("selected_track", selected)
