@@ -159,6 +159,13 @@ class ScaleTest(PadsCase):
         self.song.set("scale_mode", False)
         self.assertFields(self.last("song"), prop="scale_mode", value=False)
 
+    def test_a_scale_that_live_reports_again_unchanged_is_not_logged(self):
+        self.song.fire("scale_intervals")  # Live does this for every new clip
+        self.assertEqual(self.events("song"), [])
+        self.song.set("scale_intervals", Vector(*MAJOR))
+        self.song.fire("scale_intervals")
+        self.assertEqual([event["value"] for event in self.events("song")], [list(MAJOR)])
+
     def test_a_live_without_these_properties_logs_the_rest(self):
         for name in ("scale_mode", "scale_intervals"):
             delattr(self.song, name)

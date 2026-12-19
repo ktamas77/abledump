@@ -30,15 +30,19 @@ on the date it gives.
       restarted the script when the Push was back, so a new log began, and pads played after
       that were in it. The helper of the old log had the first messages of the returning Push
       before it ended.
-- [ ] **The pads of a Drum Rack (0.7.0).** Select a track with a Drum Rack, press the four corner
-      pads of the lower left 4 × 4 while recording, press the octave buttons, and press them again.
-      See that `pads` in the snapshot starts at the pitch the lower left pad recorded, that
-      `pads[4 * row + column]` is what each pad recorded, that the octave buttons give one `pads`
-      event each, that the chains have `in_note`, and that no `error` line names `pads`,
-      `visible_drum_pads` or `drum_pads_scroll_position`.
-- [ ] **The scale (0.7.0).** See that the first snapshot has `scale_intervals` as a list and
-      `scale_mode`, that changing the scale on the Push gives `song` events for them, and that no
-      `error` line names them.
+- [x] **The pads of a Drum Rack (0.7.0).** Seen on 2026-12-19 with a Push 3: a rack that showed
+      the pads from 68 recorded 68, 71, 80 and 83 for pads 36, 39, 60 and 63. Octave Up gave one
+      `pads` event, from 84, in the tick of the button, and the same pads then recorded 84, 87,
+      96 and 99. Octave Down gave one `pads` event too, a tenth of a second after the button.
+      A Drum Rack inside a Drum Rack had empty `pads`. The outer rack had them, its one chain had
+      an `in_note` of -1, and its pads recorded 36, 39, 48 and 51, then 52 after Octave Up and 36
+      after Octave Down. There was no `error` line. Not tried: a Drum Rack inside an Instrument
+      Rack, and the layouts 64 Pads and 16 Velocities.
+- [x] **The scale (0.7.0).** Seen on 2026-12-19: the first snapshot had `scale_intervals` as a
+      list and `scale_mode`. Choosing Minor on the Push gave a `song` event for `scale_name` and
+      one for `scale_intervals`, and Major gave both again. Live also called the listener of
+      `scale_intervals` when a clip began to record and when it ended, the scale unchanged. A
+      `song` event is now logged only when the value changed, and those lines were gone.
 - [ ] **The MIDI ports, with a keyboard or another controller (0.6.0).** It should be logged like
       the Push, under the name of its port. Not yet tried.
 - [x] **The `set` event.** Seen on 2026-12-19 with 0.2.1: saving an unsaved set gave two `set`

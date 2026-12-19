@@ -342,10 +342,16 @@ class Abledump(ControlSurface):
         started = time.time()
         self._unwatch()
         song = self._song
+        last = song_props(song)
+
+        def changed(prop):
+            value = song_props(song).get(prop)
+            if value != last.get(prop):  # Live calls scale_intervals for every new clip, the scale unchanged
+                last[prop] = value
+                self.emit("song", prop=prop, value=value)
+
         for prop in SONG_PROPS:
-            self._watch(
-                "song", song, prop, lambda prop=prop: self.emit("song", prop=prop, value=song_props(song).get(prop))
-            )
+            self._watch("song", song, prop, lambda prop=prop: changed(prop))
         tempo = lambda: self.emit("song", prop="tempo", value=round(song.tempo, 3))
         self._watch("song", song, "tempo", lambda: self._later(tempo))
         self._watch("song", song, "tracks", lambda: self._dirty.add("tracks"))

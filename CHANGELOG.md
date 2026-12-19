@@ -17,6 +17,11 @@ What the pads of a Push play.
 - `scale_intervals` and `scale_mode` in the `song` of a snapshot and as `song` events, beside
   `root_note` and `scale_name`: the key and the scale that a melodic layout of the pads follows.
 
+### Changed
+
+- A `song` event is logged only when the value changed. Live reports the scale again for every
+  clip that begins or ends recording, which gave `scale_intervals` lines with nothing changed.
+
 ## [0.6.0] - 2026-12-19
 
 What is played on a Push 3 or any other controller, recorded or not. macOS only.

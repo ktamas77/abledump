@@ -178,7 +178,9 @@ shows, lowest first.
 - When the rack shows other pads, as after the octave buttons, a `pads` event has the new
   sixteen.
 - Each chain of the rack has `in_note`, the pitch that plays it, so a pitch has the name of its
-  sound.
+  sound. An `in_note` of -1 is a chain that takes every note. Live has `in_note` from 12.3 on.
+- A Drum Rack inside a Drum Rack has no pads of its own: its `pads` is empty, and the pads of
+  the outer rack play it.
 - This is the Push's standard drum layout. With 64 Pads or 16 Velocities the pads play other
   pitches, and the log does not say which layout is on.
 
