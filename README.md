@@ -107,14 +107,14 @@ Input port:
 1. In Settings > Link, Tempo & MIDI, set **Input** on the abledump row to the port your notes
    arrive on. Leave Output at None.
    - A keyboard or pad controller: its own port.
-   - Push 3: probably `FromPush`. Live lists that input, with Track and MPE on, only while Push 3
-     is connected.
+   - Push 3: there is no such port. The list offers the Push's User Port and External Port, not
+     `FromPush`, and neither sends anything while you play the pads. See [Limits](#limits).
 2. Play a note on an armed track. You should still hear it, and the log should get `midi` lines.
 
 The script asks Live for a copy of every note-on and note-off on that port without consuming
 them, so the track should still get the notes.
 
-**This part has not yet been run in Live, with Push 3 or with anything else. Do step 2 before a
+**With a keyboard or a pad controller this part has not yet been run in Live. Do step 2 before a
 set you care about.** Only notes are logged: no pressure, pitch bend or controllers. A port that
 sends pad numbers gives pad numbers in the log, not pitches.
 
@@ -188,9 +188,14 @@ set and when you open a set. The first snapshot then has every track, device and
 values that are not the set's yet: a tempo of 120, macros at zero and still called `Macro 1`. The
 saved values follow within seconds as `song` and `params` events.
 
-Two seconds after the last of them abledump writes a second snapshot with `"loaded": true`. That
-is the set as it was loaded. It has the fields of the first one, and `ticks`: how many 100 ms
-ticks after the start it came.
+Twenty ticks after the last of them abledump writes a second snapshot with `"loaded": true`. That
+is the set as it was loaded. It has the fields of the first one, and `ticks`: how many ticks
+after the start it came. A tick is 100 ms, or longer while Live is busy loading: the snapshot
+came 4 seconds after a small set was opened, and 13 seconds after one of 23 tracks.
+
+Only this snapshot has the values of plug-in parameters. While a set loads, Live reports no change
+for them: in the set of 23 tracks the first snapshot had placeholders for 343 values of one
+plug-in, and no event followed.
 
 abledump knows a load by its parameter changes, and only in the first minute of a log. It cannot
 tell them from a hand: a parameter that you move in that minute belongs to the load, and is in
@@ -199,8 +204,13 @@ the snapshot.
 A log has no loaded snapshot when the set was open already (the Control Surface was chosen in a
 running set, so the first snapshot is right), when no parameter changed in the first minute, or
 with `"loaded_snapshot": false`. The first snapshot with the `song` and `params` events applied in
-order then gives the values. It does not give every name: an event has a macro under the name the
-set gave it, and the first snapshot has it as `Macro 1`.
+order then gives the values, but not those of plug-in parameters. It does not give every name
+either: an event has a macro under the name the set gave it, and the first snapshot has it as
+`Macro 1`.
+
+Live can also restart the script before a load is over. It does so nine seconds after it starts
+when a Push is connected. That log ends without a loaded snapshot, and the log that follows
+begins with the loaded values.
 
 Parameters, tempo and clip settings are logged at most ten times a second. A parameter that only
 follows automation is not logged, because that automation is already in the set.
@@ -226,11 +236,13 @@ To read a log with your own code, or to let an agent do it, these are the rules:
 
 ## Limits
 
-- **Notes that are played but not recorded** are logged only if abledump has an Input port, and
-  that part has not yet been run in Live. See
+- **Notes that are played but not recorded** are logged only if abledump has an Input port. With
+  a keyboard that part has not yet been run in Live, and Push 3 has no port to give it. See
   [Notes you play without recording](#notes-you-play-without-recording).
-- **Controller buttons.** Push 3 is driven by its own process, so its button presses cannot be
-  read. What they change in Live is logged.
+- **Push 3: pads, buttons and encoders.** The script cannot read them: Live gives a Control
+  Surface no port that carries them. What they change in Live is logged, so a recorded clip has
+  its notes. Another program can read them from the Push's own MIDI port: see the
+  [roadmap](ROADMAP.md).
 - **Modulated parameters.** A parameter moved by an LFO or a Max for Live device is logged ten
   times a second for as long as it moves. Set `params` to `"top"` or `false` if that fills the log.
 - **Audio.** Recorded audio is not copied. The log has the path of the recorded file.
@@ -238,15 +250,16 @@ To read a log with your own code, or to let an agent do it, these are the rules:
 ## What it costs
 
 On a set with 130 devices and 3,656 parameters the script attaches 4,217 listeners in 51 ms when
-the set opens. Each `snapshot` event reports `listeners` and `bind_ms` for your set. After that it
+the set opens. A set of 23 tracks with 34,072 parameters took 725 ms for 42,616 listeners. Each
+`snapshot` event reports `listeners` and `bind_ms` for your set. After that it
 runs only when something changes, plus a tick every 100 ms that writes the file and feeds the
 stream. Network sends never block: if the client is slow or gone, Live does not wait for it.
 
 The loaded snapshot reads the set once more, a few seconds after it opened, and attaches nothing.
-Its `bind_ms` is the time that took.
+Its `bind_ms` is the time that took: 32 ms in the first of those sets and 444 ms in the second.
 
 Adding a track attaches listeners to that track only, and the `tracks` event reports `listeners`
-and `bind_ms` for it. Up to 0.2.1 the whole set was bound again each time, which took 580 ms in
+and `bind_ms` for it: 9 ms for a track with 1,059 of them. Up to 0.2.1 the whole set was bound again each time, which took 580 ms in
 a set that had grown to 15 tracks. Adding or removing a return track still binds the whole set,
 because every track gets or loses a send. Set `params` to `"top"` or `false` if you notice it.
 
