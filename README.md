@@ -64,6 +64,7 @@ MIDI ports beside Live. See [What you play, recorded or not](#what-you-play-reco
 - A full snapshot of the set at the start, so the log can be read on its own
 - On macOS, what every MIDI port sends: the pads, keys, buttons and encoders of a Push or any
   other controller, recorded or not, each line with the name of its port
+- Which pitches the pads of a Drum Rack play, and the key and scale of the set
 
 ## Install
 
@@ -150,17 +151,44 @@ Nothing has to be set in Live: leave Input at None.
 | Touch the touch strip | `note` 12 and `bend` on channel 0. |
 | Press a button | a `cc` of its own on channel 0, 127 when pressed and 0 when let go: 85 is Play and 86 is Record. |
 
-**These are pad numbers, not pitches.** With a Drum Rack the sixteen pads in the lower left play
-the rack's sixteen visible pads, row by row, so they can be mapped: in one rack pad 36 was pitch
-52 and pad 39 was 55, pad 44 in the row above was 56, and pad 63 in the fourth row was 67. In a
-melodic layout the pitch of a pad depends on the scale, the layout and the octave chosen on the
-Push, and abledump does not log those. And what the hands do is not what Live records: with Repeat on, 11 presses
-became 20 notes. A recorded clip has the notes as Live played them, in its `notes` event; the
-`midi` lines add how they were played.
+**These are pad numbers, not pitches.** And what the hands do is not what Live records: with
+Repeat on, 11 presses became 20 notes. A recorded clip has the notes as Live played them, in its
+`notes` event; the `midi` lines add how they were played.
 
 When eight pads were recorded into a clip, the log had both. Each recorded note had the velocity
 of its pad, and began 0.02 to 0.06 beats (9 to 30 ms at 128 bpm) after the time that
 [rule 6](#rebuilding-a-performance) gives for the pad.
+
+### From pads to pitches
+
+What a pad plays depends on the instrument of the selected track, which the `select` events
+name.
+
+**A Drum Rack.** In the device tree a Drum Rack has `pads`: the pitches of the sixteen pads it
+shows, lowest first.
+
+```jsonl
+{"device":"0","name":"Kit","class":"DrumGroupDevice","pads":[52,53,54,55,56,57,58,59,60,61,62,63,64,65,66,67],"chains":[{"name":"Kick","in_note":52,"devices":[]}]}
+```
+
+- The sixteen pads in the lower left of the Push play them, row by row from the bottom: pad
+  `36 + 8 * row + column` plays `pads[4 * row + column]`, with rows and columns from 0 to 3. In a
+  rack that showed the pads from 52, pad 36 played pitch 52, pad 39 played 55, pad 44 in the row
+  above played 56, and pad 63 in the fourth row played 67.
+- When the rack shows other pads, as after the octave buttons, a `pads` event has the new
+  sixteen.
+- Each chain of the rack has `in_note`, the pitch that plays it, so a pitch has the name of its
+  sound.
+- This is the Push's standard drum layout. With 64 Pads or 16 Velocities the pads play other
+  pitches, and the log does not say which layout is on.
+
+**Any other instrument.** The pads are a layout of a scale. The log has the key and the scale,
+in the `song` of a snapshot and as `song` events when they change: `root_note` (0 is C),
+`scale_name`, `scale_intervals` (the scale's steps in semitones) and `scale_mode`. It does not
+have the layout (in fourths, in thirds or in a row, in key or chromatic) or the octave: a Push
+keeps those to itself. So the pitch of a pad is not in the log until that pad is recorded once.
+Its note in the clip then has the velocity of the press and the time of rule 6, and the pad keeps
+that pitch until the layout, the scale or the octave changes.
 
 `ports` in [`config.json`](#stream-it-to-another-machine) chooses the ports: `true` for all of
 them, a list like `["Push"]` for those whose names contain one of its entries, `false` for none.
@@ -230,7 +258,7 @@ Every line has `seq` (a counter), `t` (Unix time), `beat` (song time in beats) a
 | `session` | `version`, `live`, `set`, `path`, `config` | First line of a log. `version` is the abledump version that wrote it. |
 | `snapshot` | `tempo`, `song`, `scenes`, `tracks`, `loaded` | The whole set: at the start, again with `"loaded": true` once the set has its saved values, and when a return track is added or removed. |
 | `tracks` | `order`, `added`, `removed` | Tracks were added, removed or moved: the ids of all tracks in their new order, each new track as in a snapshot, and the ids that are gone. |
-| `song` | `prop`, `value` | Transport and song settings: `is_playing`, `tempo`, `record_mode` (Arrangement record), `session_record`, `metronome` and more. |
+| `song` | `prop`, `value` | Transport and song settings: `is_playing`, `tempo`, `record_mode` (Arrangement record), `session_record`, `metronome`, the key and scale (`root_note`, `scale_name`, `scale_intervals`, `scale_mode`) and more. |
 | `track` | `track`, `name`, `prop`, `value`, `clip` | `fired_slot_index`: a launch was pressed (-2 is the stop button, -1 none). `playing_slot_index`: the clip in that slot started (-2 stopped, -1 Arrangement recording with no Session clip). Also `arm`, `mute`, `solo`, `name`. |
 | `scene` | `scene`, `name`, `triggered` | A scene was launched. |
 | `clip_added`, `clip_removed` | `track`, `slot`, clip properties | A clip appeared in a slot (recorded, duplicated, pasted) or left it. |
@@ -240,6 +268,7 @@ Every line has `seq` (a counter), `t` (Unix time), `beat` (song time in beats) a
 | `params` | `changes` | More than 32 parameters changed within 100 ms: a set or a preset that loads, not a hand. Each change has the fields of a `param` event. |
 | `scenes` | `scenes`, `clips` | Scenes were added, removed or moved: the new scene names and clip grid. |
 | `devices` | `track`, `devices` | A track's devices changed: its new device tree. |
+| `pads` | `track`, `device`, `pads` | A Drum Rack shows other pads: the pitches of the sixteen it shows now. See [From pads to pitches](#from-pads-to-pitches). |
 | `select` | `track` or `scene` | The selection moved. |
 | `midi` | `port`, `at`, `channel`, and `note` with `velocity`, `cc` with `value`, `pressure` (with `note` if it is for one key), `bend` or `program`; `n` | A MIDI port sent a message. Velocity 0 is note-off, `bend` is -8192 to 8191, channels count from 0. `n` is on everything but notes: the messages of that tick this line stands for. A line without `port` is a note from the script's own Input port. See [What you play, recorded or not](#what-you-play-recorded-or-not). |
 | `ports` | `ports`, `spawn_ms` | The names of the MIDI ports that are read from now on. The first one, when the helper is started, has none yet and says in `spawn_ms` what starting it took. |
@@ -252,7 +281,8 @@ position: the first snapshot numbers the tracks in set order, a track then keeps
 it moves, a new track gets the next number, and the id of a deleted track is not used again. The
 newest `snapshot` or `tracks` event has the current order. Slots and scenes count from 0. In a
 snapshot each track has its `id`, state, `mixer` parameters, `devices` tree and `clips` by slot,
-and each parameter is `[name, value, min, max]`.
+and each parameter is `[name, value, min, max]`. A Drum Rack in the tree has `pads`, and its
+chains have `in_note`.
 
 ### The set as it was loaded
 
@@ -309,13 +339,15 @@ To read a log with your own code, or to let an agent do it, these are the rules:
 6. `midi` events are the playing itself. A note was played at `at`, which is `t - at` seconds
    before the `beat` of its line: at beat `beat - (t - at) * tempo / 60` while the set plays.
    They say which pad or key, not which pitch: for what Live made of them, read the `notes` of
-   the clips.
+   the clips. For the pads of a Drum Rack the pitch follows from its `pads`: see
+   [From pads to pitches](#from-pads-to-pitches).
 
 ## Limits
 
 - **Notes that are played but not recorded** are logged as the pads or keys that were pressed,
-  not as pitches, and on macOS only. On Windows they are logged only if abledump has an Input
-  port, which a Push 3 cannot give it. See
+  not as pitches, and on macOS only. For a Drum Rack the pitches follow from its `pads`. For a
+  melodic layout they do not: see [From pads to pitches](#from-pads-to-pitches). On Windows
+  played notes are logged only if abledump has an Input port, which a Push 3 cannot give it. See
   [What you play, recorded or not](#what-you-play-recorded-or-not).
 - **MIDI ports.** Pressure, slide, pitch bend and controllers are logged once a tick, not every
   message. Sysex is not logged, so neither is what Live draws on the Push's display and pads.

@@ -16,7 +16,7 @@ import time
 import Live
 from ableton.v2.control_surface import ControlSurface
 
-__version__ = "0.6.0"  # also in CHANGELOG.md
+__version__ = "0.7.0"  # also in CHANGELOG.md
 
 HOME = os.path.expanduser("~/abledump")
 DEFAULTS = {
@@ -66,6 +66,8 @@ SONG_PROPS = (
     "clip_trigger_quantization",
     "root_note",
     "scale_name",
+    "scale_mode",
+    "scale_intervals",
     "groove_amount",
 )
 TRACK_PROPS = {  # by kind of track: t = track, r = return, m = master
@@ -96,6 +98,14 @@ def same(a, b):
 
 def props(obj, names):
     return {name: value for name in names if (value := get(obj, name)) is not None}
+
+
+def song_props(song):
+    """The song's properties, for the log. Live gives scale_intervals as a vector: a list here."""
+    found = props(song, SONG_PROPS)
+    if "scale_intervals" in found:
+        found["scale_intervals"] = list(found["scale_intervals"])
+    return found
 
 
 def load_config(path):
@@ -333,7 +343,9 @@ class Abledump(ControlSurface):
         self._unwatch()
         song = self._song
         for prop in SONG_PROPS:
-            self._watch("song", song, prop, lambda prop=prop: self.emit("song", prop=prop, value=get(song, prop)))
+            self._watch(
+                "song", song, prop, lambda prop=prop: self.emit("song", prop=prop, value=song_props(song).get(prop))
+            )
         tempo = lambda: self.emit("song", prop="tempo", value=round(song.tempo, 3))
         self._watch("song", song, "tempo", lambda: self._later(tempo))
         self._watch("song", song, "tracks", lambda: self._dirty.add("tracks"))
@@ -357,7 +369,7 @@ class Abledump(ControlSurface):
             "snapshot",
             **mark,
             tempo=self._song.tempo,
-            song=props(self._song, SONG_PROPS),
+            song=song_props(self._song),
             scenes=self._bind_scenes(),
             tracks=[self._bind_track(tid) for tid in self._tracks],
             **self._cost(started),
@@ -471,6 +483,25 @@ class Abledump(ControlSurface):
         self._watch(group, param, "value", lambda: self._later(read))
         return [param.name, seen[0], param.min, param.max]
 
+    def _watch_pads(self, group, rack, tid, here):
+        """Log when a Drum Rack shows other pads. Returns the pitches of the pads it shows now.
+
+        These are the sixteen pads of the rack's pad view, which a Push plays with its lower left
+        4 x 4 pads.
+        """
+        pads = lambda: [pad.note for pad in rack.visible_drum_pads]
+        seen = [pads()]
+
+        def read():
+            now = pads()
+            if now != seen[0]:  # one scroll calls both listeners
+                seen[0] = now
+                self.emit("pads", track=tid, device=here, pads=now)
+
+        self._watch(group, rack, "visible_drum_pads", lambda: self._later(read))
+        self._watch(group, rack.view, "drum_pads_scroll_position", lambda: self._later(read))
+        return seen[0]
+
     def _bind_devices(self, tid):
         """Listen to a track's devices, and to those inside rack chains. Returns the device tree."""
         group = tid + "/devices"
@@ -487,13 +518,20 @@ class Abledump(ControlSurface):
                         self._watch_param(group, p, track=tid, device=here, device_name=device.name)
                         for p in device.parameters
                     ]
+                if get(device, "can_have_drum_pads"):
+                    info["pads"] = self._try("pads", self._watch_pads, group, device, tid, here)
                 if get(device, "can_have_chains"):
                     self._watch(group, device, "chains", changed)
                     info["chains"] = []
                     for c, chain in enumerate(device.chains):
                         self._watch(group, chain, "devices", changed)
+                        # in_note: the pitch that plays a chain of a Drum Rack
                         info["chains"].append(
-                            {"name": chain.name, "devices": walk(chain.devices, "%s/%d/" % (here, c))}
+                            {
+                                "name": chain.name,
+                                **props(chain, ("in_note",)),
+                                "devices": walk(chain.devices, "%s/%d/" % (here, c)),
+                            }
                         )
                 tree.append(info)
             return tree

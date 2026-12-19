@@ -163,6 +163,26 @@ def chain(name, devices=()):
     return Obj(name=name, devices=list(devices))
 
 
+def pads(first):
+    return [Obj(note=note) for note in range(first, first + 16)]
+
+
+def drum_rack(name="Drum Rack", first=36, parameters=(), chains=()):
+    """A Drum Rack whose pad view shows the sixteen pads from the pitch `first`."""
+    d = device(name, parameters, chains=list(chains))
+    d.can_have_drum_pads = True
+    d.visible_drum_pads = pads(first)
+    d.view = Obj(drum_pads_scroll_position=first // 4)
+    return d
+
+
+def scroll(rack, first):
+    """The pad view moves to other pads. Live then calls both listeners."""
+    rack.visible_drum_pads = pads(first)
+    rack.fire("visible_drum_pads")
+    rack.view.set("drum_pads_scroll_position", first // 4)
+
+
 def track(name, slots=(), devices=(), sends=(), **attrs):
     return Obj(
         **{
