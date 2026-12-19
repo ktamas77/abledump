@@ -284,7 +284,8 @@ it moves, a new track gets the next number, and the id of a deleted track is not
 newest `snapshot` or `tracks` event has the current order. Slots and scenes count from 0. In a
 snapshot each track has its `id`, state, `mixer` parameters, `devices` tree and `clips` by slot,
 and each parameter is `[name, value, min, max]`. A Drum Rack in the tree has `pads`, and its
-chains have `in_note`. A snapshot also has `selected`: the `track` and the `scene` that were
+chains have `in_note`. A device has its `type` as Live gives it: `instrument`, `audio_effect` or
+`midi_effect`. The instrument is the device that the notes of its track play. A snapshot also has `selected`: the `track` and the `scene` that were
 selected when it was taken. The selected track is the one a Push plays.
 
 ### The set as it was loaded

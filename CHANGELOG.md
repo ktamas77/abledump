@@ -9,6 +9,8 @@ Changes to abledump, newest first. Versions follow [semantic versioning](https:/
 - A snapshot has `selected`: the `track` and the `scene` that were selected when it was taken.
   Until now a log only had the selection once it moved, so a reader did not know which track the
   first notes of a set were played on.
+- A device in the tree has its `type`: `instrument`, `audio_effect` or `midi_effect`, as Live
+  gives it. A reader can now tell which device of a track its notes play.
 
 ## [0.7.0] - 2026-12-19
 

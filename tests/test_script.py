@@ -279,6 +279,17 @@ class ParamTest(DemoCase):
         self.assertFields(self.last("param"), track="master", device="mixer", param="Volume")
 
 
+class DeviceTypeTest(Case):
+    def test_a_device_has_the_type_that_live_gives_it(self):
+        arp, synth, echo, odd = device("Arp"), device("Synth"), device("Echo"), device("Odd")
+        arp.type, synth.type, echo.type, odd.type = 4, 1, 2, 0
+        self.start(song([track("Lead", devices=[arp, synth, echo, odd, device("Old")])]))
+        (lead,) = [t for t in self.last("snapshot")["tracks"] if t["id"] == "t0"]
+        self.assertEqual(
+            [d.get("type") for d in lead["devices"]], ["midi_effect", "instrument", "audio_effect", None, None]
+        )
+
+
 class ParamBurstTest(Case):
     """More parameters than a hand moves, changing in one tick: a set or a preset that loads."""
 
