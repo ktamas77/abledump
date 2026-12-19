@@ -2,6 +2,22 @@
 
 Changes to abledump, newest first. Versions follow [semantic versioning](https://semver.org).
 
+## [0.4.0] - 2026-12-19
+
+### Added
+
+- The set as it was loaded. Live starts the script before a set has its saved values, so the
+  first `snapshot` has every track and device with values that are not the set's yet: a tempo of
+  120, macros at zero and under their default names. The values arrive seconds later as `params`
+  events. Two seconds after the last of them abledump now writes a second `snapshot`, marked
+  `"loaded": true`, with the set as it was loaded: the default set when Live starts, or the set
+  you open. It only reads the set, and the listeners stay as they are.
+- `loaded_snapshot` in `config.json`, `true` by default. `false` gives the log of 0.3.0.
+
+### Changed
+
+- A return track that is added or removed no longer skips the rest of that tick.
+
 ## [0.3.0] - 2026-12-18
 
 The log format changes in two places, so a reader should look at `version` in the `session` line.
@@ -70,6 +86,7 @@ First release.
 - Optional copy of the notes that arrive on the script's input port, as `midi` events.
 - `install.sh` for macOS, and a self-check that runs the script against a fake Live API.
 
+[0.4.0]: https://github.com/ktamas77/abledump/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/ktamas77/abledump/compare/v0.2.1...v0.3.0
 [0.2.1]: https://github.com/ktamas77/abledump/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/ktamas77/abledump/compare/v0.1.0...v0.2.0
