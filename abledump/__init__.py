@@ -523,8 +523,8 @@ class Abledump(ControlSurface):
                 self.emit("devices", track=tid, devices=self._bind_devices(tid))
         # Last in the tick, so that it has the tracks and devices that came with this tick.
         self._ticks += 1
-        if changes and self._load_wait:
-            self._load_quiet = LOAD_QUIET  # the set is loading, or still is
+        if changes and (self._load_wait or self._load_quiet):
+            self._load_quiet = LOAD_QUIET  # a load begins, or one that began goes on
         elif self._load_quiet:
             self._load_quiet -= 1
             if not self._load_quiet:

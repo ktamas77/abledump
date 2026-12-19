@@ -445,6 +445,20 @@ class LoadedSnapshotTest(LoadedCase):
         self.quiet(1)
         self.assertEqual(len(self.loaded()), 1)
 
+    def test_a_load_that_began_goes_on_after_the_wait_is_over(self):
+        self.quiet(abledump.LOAD_WAIT - 1)
+        self.load(4)
+        self.quiet(abledump.LOAD_QUIET - 1)
+        self.load(8, 0.7)  # the wait ended long ago: this part still belongs to the load
+        self.quiet(abledump.LOAD_QUIET - 1)
+        self.assertEqual(self.loaded(), [])
+        self.quiet(1)
+        (snapshot,) = self.loaded()
+        self.assertEqual((self.value(snapshot, 0), self.value(snapshot, 7)), (0.7, 0.7))
+        self.load(value=0.2)  # and after it, nothing is a load
+        self.quiet(3 * abledump.LOAD_QUIET)
+        self.assertEqual(len(self.loaded()), 1)
+
     def test_a_track_that_comes_in_the_same_tick_is_in_it_and_is_watched(self):
         self.load()
         self.quiet(abledump.LOAD_QUIET - 1)

@@ -189,8 +189,12 @@ values that are not the set's yet: a tempo of 120, macros at zero and still call
 saved values follow within seconds as `song` and `params` events.
 
 Two seconds after the last of them abledump writes a second snapshot with `"loaded": true`. That
-is the set as it was loaded, before you touched it. It has the fields of the first one, and
-`ticks`: how many 100 ms ticks after the start it came.
+is the set as it was loaded. It has the fields of the first one, and `ticks`: how many 100 ms
+ticks after the start it came.
+
+abledump knows a load by its parameter changes, and only in the first minute of a log. It cannot
+tell them from a hand: a parameter that you move in that minute belongs to the load, and is in
+the snapshot.
 
 A log has no loaded snapshot when the set was open already (the Control Surface was chosen in a
 running set, so the first snapshot is right), when no parameter changed in the first minute, or
