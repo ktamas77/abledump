@@ -43,9 +43,11 @@ on the date it gives.
       one for `scale_intervals`, and Major gave both again. Live also called the listener of
       `scale_intervals` when a clip began to record and when it ended, the scale unchanged. A
       `song` event is now logged only when the value changed, and those lines were gone.
-- [ ] **The selection and the device types in a snapshot (0.8.0).** See that the first snapshot
-      has `selected` with the track and the scene that Live shows as selected, that each device
-      has the `type` that Live shows it as, and that no `error` line names either.
+- [x] **The selection and the device types in a snapshot (0.8.0).** Seen on 2026-12-19 with Live
+      12.4: the snapshot of a new set had the main track and scene 0 as `selected`, and the
+      snapshot of a set that was opened had the track that its file marks as selected. Two Drum
+      Racks had the `type` `instrument`, a MIDI Effect Rack `midi_effect` and four Audio Effect
+      Racks `audio_effect`. No `error` line.
 - [ ] **The MIDI ports, with a keyboard or another controller (0.6.0).** It should be logged like
       the Push, under the name of its port. Not yet tried.
 - [x] **The `set` event.** Seen on 2026-12-19 with 0.2.1: saving an unsaved set gave two `set`
