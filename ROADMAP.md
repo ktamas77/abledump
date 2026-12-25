@@ -98,6 +98,26 @@ on the date it gives.
       a track, not how far into its loop it is. ablebuild places such a clip from its start.
 - [ ] **Reading a large set in parts.** The loaded snapshot reads the whole set in one tick:
       444 ms in a set of 23 tracks, 13 s after it was opened.
+- [ ] **The notes of the clips that are already in the set.** Today `notes` come only for a clip
+      that is recorded, added or edited while the log runs. In a log of 2026-12-24 none of the 111
+      MIDI clips that were in the set at the start had notes, and all 25 that were added later
+      did. So a visualizer that draws the notes of a playing clip has none for most clips.
+      **Important: weigh the pros and cons before building it, above all with large sets.**
+  - *For:* a reader has the notes of every clip from the start. By its code, ablebuild would also
+    know what a clip held before its first edit. Today that edit's notes stand for all of it.
+  - *Against, Live's time:* the script runs inside Live, and Live waits for it. A set with 435
+    MIDI clips already takes 0.7 to 0.9 s to bind (`bind_ms`), and this comes on top. How long
+    `get_notes_extended` takes for one clip has not been measured.
+  - *Against, in the middle of a set:* Live restarts the script when a Push is plugged in again,
+    so the whole set would be read again while it plays.
+  - *Against, the log:* about 180 KB for 435 clips, beside a snapshot of 1.2 MB. That is an
+    estimate from the 1,378 `notes` lines logged so far (428 bytes on average, 8.9 KB at most).
+    Every new connection gets it again. A set with long, dense clips has more.
+  - *Ways to do it:* all clips after the loaded snapshot, a few per tick, the playing ones first;
+    or a clip's notes when it is first launched, which costs nothing for clips that are never
+    played but reads at the moment of the launch; and a setting to turn it off.
+  - *Measure first, not during a show:* the time per clip and the longest tick, in a small set, in
+    the one with 435 clips and in a larger one.
 - [x] **Everything done on the Push.** In 0.6.0, on macOS: a helper program reads the Push's own
       MIDI port (`Ableton Push 3 Live Port`) beside Live, and every other port. The script cannot
       read a port itself, because Live's Python has no `ctypes`, but it can start a program.
