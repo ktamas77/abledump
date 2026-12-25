@@ -109,7 +109,9 @@ on the date it gives.
     MIDI clips already takes 0.7 to 0.9 s to bind (`bind_ms`), and this comes on top. How long
     `get_notes_extended` takes for one clip has not been measured.
   - *Against, in the middle of a set:* Live restarts the script when a Push is plugged in again,
-    so the whole set would be read again while it plays.
+    so the whole set would be read again while it plays. Seen on 2026-12-24: the script started
+    again three times within 18 minutes of one session, with a `bind_ms` of 148 to 326 in a set
+    of up to 112 MIDI clips.
   - *Against, the log:* about 180 KB for 435 clips, beside a snapshot of 1.2 MB. That is an
     estimate from the 1,378 `notes` lines logged so far (428 bytes on average, 8.9 KB at most).
     Every new connection gets it again. A set with long, dense clips has more.
