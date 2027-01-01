@@ -140,11 +140,63 @@ on the date it gives.
       the sixteen pads it shows.
 - [ ] **Pitches for the pads of a melodic layout.** A `midi` line has the pad, and the pitch
       depends on the scale, the layout and the octave chosen on the Push. The log has the scale.
-      The layout and the octave are the Push's own, and no script can read them. A reader can
+      The layout and the octave are the Push's own, and no script can read them: Live 12 runs a
+      Push 3 from a program of its own (`Push3.app`), not from a script. A reader can
       learn them from pads that were recorded: each gives one pad and its pitch. Or the pitches
       can be had as played: a track that sends its MIDI to a virtual port, which the helper
       reads like any other. Neither has been tried.
 - [ ] **The MIDI ports on Windows.** The helper is written for macOS.
+
+## Possible later
+
+Ideas, not decided and not promised. **Each needs a closer look before it is built:** what it is
+good for, and what it costs Live in a large set. Live 12.4.17 has the names of these properties in
+its program. None of them has been read from abledump yet.
+
+- [ ] **Where a clip is in its loop, each time the log describes a clip that plays**
+      (`playing_position`). This is the planned item about the start of a log, and more: a clip
+      that is copied to a new scene while it plays may go on in the middle of its loop, and the log
+      does not say where.
+  - *To find out:* what Live gives for an unwarped clip, and for a clip on a stopped song.
+- [ ] **All of a note:** its chance to play (`probability`), velocity range (`velocity_deviation`)
+      and `release_velocity`. Today a note has its pitch, start, length, velocity and mute. The
+      saved set has the rest, except for a clip that was deleted before the set was saved: 10 and
+      11 of the clips that were played in two long logs.
+  - *To find out:* how much longer the `notes` lines get. A value could be left out when it is
+    the default.
+- [ ] **The mixer inside racks:** volume, pan, mute and solo of each chain, which includes the
+      single pads of a Drum Rack. Today only the devices in a chain are logged.
+  - *To find out:* how many listeners that adds and what it does to `bind_ms`. A Drum Rack can
+    have a chain for each of its pads.
+- [ ] **The crossfader**, and the side each track is on (`crossfade_assign`).
+  - *To find out:* whether anyone who uses abledump uses it.
+- [ ] **How loud each track is** (`output_meter_level`), for a visualizer that follows the sound
+      and not only the notes. Off unless the config asks for it.
+  - *To find out:* what reading it costs Live at every tick, and how much it adds to a log. One
+    line a tick for all tracks would be 36,000 lines an hour.
+- [ ] **Live's CPU load** (`average_process_usage`, `peak_process_usage`), to tell whether a crackle
+      came from overload. Read once a second, and logged as one line every five seconds with the
+      average and the highest peak of those seconds, so that a short peak is not missed. That is 720
+      lines or some 60 KB an hour, where a long log grew by 8 MB an hour.
+  - *To find out:* how often Live renews these numbers, and whether they rise when the audio really
+    drops out.
+
+### For ablebuild
+
+What the log has already, and ablebuild does not use. Found with five long logs on 2027-01-01.
+
+- [ ] **Clips that start in a new scene are left out.** When a scene is added and its clips play at
+      once, the log has the launch first and the clip up to 0.4 s later, in the `scenes` event
+      (once, 3 s later). ablebuild drops such a launch, and the track is silent until its next one:
+      up to 3.6 % of what played in a log, and 74 bars of one track at the longest. Starting the
+      clip once it is described brought them back in a trial.
+  - *To find out:* where in its loop such a clip has to start, and why 8 launches of one log were
+    still without a clip.
+- [ ] **Pitches of melodic pads, learned from the log.** See the planned item above. Two long logs
+      had 1,163 and 1,544 such notes, the largest part of what a rebuilt set lacks.
+  - *To find out:* for how many of them a recorded pad gives the layout and the octave of that
+    moment.
+- [ ] **Automation that was recorded into Session clips.** The saved set has it.
 
 ## Not planned
 
