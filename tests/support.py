@@ -275,6 +275,8 @@ class Clock:
     def time(self):
         return self.now
 
+    perf_counter = time
+
     def strftime(self, fmt):
         return time.strftime(fmt, time.localtime(self.now))
 
@@ -382,6 +384,21 @@ class Case(unittest.TestCase):
         patcher = mock.patch.object(abledump, name, value)
         patcher.start()
         self.addCleanup(patcher.stop)
+
+    def crowd(self):
+        """Open files until the next one is numbered above 1023, as in a Live that has that many files open."""
+        try:
+            import resource
+        except ImportError:
+            self.skipTest("Windows gives sockets numbers of another kind")
+        soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+        if soft < 2048:
+            resource.setrlimit(resource.RLIMIT_NOFILE, (2048, hard))
+            self.addCleanup(resource.setrlimit, resource.RLIMIT_NOFILE, (soft, hard))
+        number = 0
+        while number < 1023:
+            number = os.open(os.devnull, os.O_RDONLY)
+            self.addCleanup(os.close, number)
 
     def client(self, **kwargs):
         client = Client(**kwargs)

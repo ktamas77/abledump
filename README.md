@@ -237,7 +237,8 @@ browser, lit the way the set is, while you play.
 The local file is the buffer. If the client is down or the network drops, nothing is lost: on
 every new connection the script sends the file again from the first line, so a line with
 `"seq":1` starts a fresh, complete copy. The script notices that a client has gone when it next
-has an event to send, so a restarted client gets its copy at the next event.
+has an event to send, so a restarted client gets its copy at the next event. The copy comes as fast
+as the client reads it: 22 MB, the log of a five-hour session, took half a second on one machine.
 
 | Key | Default | Meaning |
 |---|---|---|
@@ -373,6 +374,9 @@ the set opens. A set of 23 tracks with 34,072 parameters took 725 ms for 42,616 
 `snapshot` event reports `listeners` and `bind_ms` for your set. After that it
 runs only when something changes, plus a tick every 100 ms that writes the file and feeds the
 stream. Network sends never block: if the client is slow or gone, Live does not wait for it.
+
+A client that connects late gets the log so far, and a tick begins no further send after 5 ms. In
+Live, with a client on the same Mac and a log of 22 MB, that was 6 ticks of 2.4 ms at most.
 
 The loaded snapshot reads the set once more, a few seconds after it opened, and attaches nothing.
 Its `bind_ms` is the time that took: 32 ms in the first of those sets and 444 ms in the second.
