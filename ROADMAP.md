@@ -30,7 +30,10 @@ on the date it gives.
       macOS, started with 1,100 files open, so that the stream's socket was number 1295 and 1294.
       0.8.0 sent 0 bytes and logged ten errors a second. 0.8.1 sent the whole log, 338,008 bytes
       of 338,008, and logged no error. The client had each line, the ones for playing, stopping
-      and a new track too. Not tried in Live: a client that restarts there. The tests do that.
+      and a new track too. The client was then stopped twice while the song played, once by SIGTERM
+      and once by SIGKILL, and came back: the script was connected again within 3.6 s and 1.5 s, on
+      sockets numbered 1130, and sent the whole log again, with the track that was added while the
+      client was gone.
 - [x] **A Push that is unplugged and plugged in again (0.6.0).** Seen on 2026-12-19: Live
       restarted the script when the Push was back, so a new log began, and pads played after
       that were in it. The helper of the old log had the first messages of the returning Push
