@@ -2,6 +2,17 @@
 
 Changes to abledump, newest first. Versions follow [semantic versioning](https://semver.org).
 
+## [0.8.1] - 2027-01-01
+
+### Fixed
+
+- The stream works in a Live that has more than a thousand files open. There the log was written
+  and the client got nothing, and each tick logged an `error` event with `filedescriptor out of
+  range in select()`, ten a second. It was seen in 8 logs of one day on which many sets were
+  opened one after another.
+  The script now asks the system with `poll()`, which takes a socket of any number. Windows still
+  uses `select()`, which has no such limit there.
+
 ## [0.8.0] - 2026-12-19
 
 ### Added
@@ -172,6 +183,7 @@ First release.
 - Optional copy of the notes that arrive on the script's input port, as `midi` events.
 - `install.sh` for macOS, and a self-check that runs the script against a fake Live API.
 
+[0.8.1]: https://github.com/ktamas77/abledump/compare/v0.8.0...v0.8.1
 [0.8.0]: https://github.com/ktamas77/abledump/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/ktamas77/abledump/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/ktamas77/abledump/compare/v0.5.0...v0.6.0

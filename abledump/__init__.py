@@ -16,7 +16,7 @@ import time
 import Live
 from ableton.v2.control_surface import ControlSurface
 
-__version__ = "0.8.0"  # also in CHANGELOG.md
+__version__ = "0.8.1"  # also in CHANGELOG.md
 
 HOME = os.path.expanduser("~/abledump")
 DEFAULTS = {
@@ -136,6 +136,20 @@ def log_path(stamp, set_name):
     return os.path.join(HOME, stamp + (" " + set_name.replace("/", "-") if set_name else "") + ".jsonl")
 
 
+def ready(sock):
+    """Can the socket be read, and can it be written? Never waits."""
+    if not hasattr(select, "poll"):  # Windows, where select() takes a socket of any number
+        readable, writable, _ = select.select([sock], [sock], [], 0)
+        return bool(readable), bool(writable)
+    # Elsewhere select() refuses a socket numbered above 1023, and Live can have that many files open.
+    poll = select.poll()
+    poll.register(sock, select.POLLIN | select.POLLOUT)
+    events = sum(event for _, event in poll.poll(0))
+    # Once the client has closed its sending side macOS reports POLLHUP in place of POLLOUT. Sending still works.
+    hup = select.POLLHUP | select.POLLERR
+    return bool(events & (select.POLLIN | hup)), bool(events & (select.POLLOUT | hup))
+
+
 class Log:
     """The JSONL file, and the optional TCP stream of that file."""
 
@@ -174,7 +188,7 @@ class Log:
             error = self.sock.getsockopt(socket.SOL_SOCKET, socket.SO_ERROR)
             if error:  # refused, reset, broken pipe: where every system reports a dead connection
                 raise OSError(error, os.strerror(error))
-            readable, writable, _ = select.select([self.sock], [self.sock], [], 0)
+            readable, writable = ready(self.sock)
             if readable:
                 # Drop what the client sends. An empty read is no hang-up: it only says that the client
                 # will send nothing, and `nc` started without a terminal says so at once.
@@ -183,6 +197,8 @@ class Log:
                 with open(self.path, "rb") as f:
                     f.seek(self.sent)
                     self.sent += self.sock.send(f.read(65536), getattr(socket, "MSG_NOSIGNAL", 0))
+        except BlockingIOError:  # not ready after all: the next tick goes on from here
+            pass
         except OSError:  # refused, reset, unreachable: reconnect later and replay from the first line
             if self.sock:
                 self.sock.close()
