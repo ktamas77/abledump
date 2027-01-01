@@ -185,13 +185,14 @@ its program. None of them has been read from abledump yet.
 
 What the log has already, and ablebuild does not use. Found with five long logs on 2027-01-01.
 
-- [ ] **Clips that start in a new scene are left out.** When a scene is added and its clips play at
-      once, the log has the launch first and the clip up to 0.4 s later, in the `scenes` event
-      (once, 3 s later). ablebuild drops such a launch, and the track is silent until its next one:
-      up to 3.6 % of what played in a log, and 74 bars of one track at the longest. Starting the
-      clip once it is described brought them back in a trial.
-  - *To find out:* where in its loop such a clip has to start, and why 8 launches of one log were
-    still without a clip.
+- [x] **Clips that start in a new scene.** In ablebuild 0.2.1. When a scene is captured, the log has
+      the launch first and the clip up to 0.4 s later, in the `scenes` event (once, 3 s later).
+      ablebuild dropped such a launch, and the track was silent until its next one: 1 to 10 % of
+      what played in six of eight logs. All of it is back. One launch is still without a clip: that
+      clip was gone again before the log had the new scene.
+  - *Where in its loop such a clip starts:* it plays on from where it was. Checked on 2027-01-01 in
+    Live 12.4.17: after a scene was captured, captured again, and one above it deleted, Live's own
+    playing position still counted from the first launch, as it does in ablebuild.
 - [ ] **Pitches of melodic pads, learned from the log.** See the planned item above. Two long logs
       had 1,163 and 1,544 such notes, the largest part of what a rebuilt set lacks.
   - *To find out:* for how many of them a recorded pad gives the layout and the octave of that
