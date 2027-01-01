@@ -28,6 +28,7 @@ DEFAULTS = {
     "ports": True,  # MIDI ports to read with the helper: True for all, a list of parts of their names, or False
 }
 RETRY_S = 3  # seconds between connection attempts
+SEND_S = 0.005  # a tick begins no further send after this long: Live waits for it, and a new client for the log so far
 # The program that reads MIDI ports for us, built from midi.swift by install.sh. Live gives a
 # script one input port and no Push, and its Python cannot open a port itself.
 HELPER = os.path.join(os.path.dirname(os.path.abspath(__file__)), "midi-helper")
@@ -196,8 +197,13 @@ class Log:
             if writable and self.sent < self.size:
                 with open(self.path, "rb") as f:
                     f.seek(self.sent)
-                    self.sent += self.sock.send(f.read(65536), getattr(socket, "MSG_NOSIGNAL", 0))
-        except BlockingIOError:  # not ready after all: the next tick goes on from here
+                    until = time.perf_counter() + SEND_S
+                    while data := f.read(65536):
+                        sent = self.sock.send(data, getattr(socket, "MSG_NOSIGNAL", 0))
+                        self.sent += sent
+                        if sent < len(data) or time.perf_counter() >= until:
+                            break
+        except BlockingIOError:  # its buffer is full: the next tick goes on from here
             pass
         except OSError:  # refused, reset, unreachable: reconnect later and replay from the first line
             if self.sock:

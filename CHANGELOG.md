@@ -13,6 +13,13 @@ Changes to abledump, newest first. Versions follow [semantic versioning](https:/
   The script now asks the system with `poll()`, which takes a socket of any number. Windows still
   uses `select()`, which has no such limit there.
 
+### Changed
+
+- A client that connects gets the log so far much sooner. A tick sent 64 KB and no more, so a
+  client that restarted late in a long set was half a minute behind: 35.5 s for a log of 22 MB,
+  measured in Live. A tick now goes on until the client's buffer is full or 5 ms are over, and the
+  same log takes 0.5 s.
+
 ## [0.8.0] - 2026-12-19
 
 ### Added

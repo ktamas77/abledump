@@ -34,6 +34,11 @@ on the date it gives.
       and once by SIGKILL, and came back: the script was connected again within 3.6 s and 1.5 s, on
       sockets numbered 1130, and sent the whole log again, with the track that was added while the
       client was gone.
+- [x] **Sending the log so far to a client that connects late (0.8.1).** Seen on 2027-01-01 with
+      Live 12.4 on macOS, with a log of 22 MB, the client restarted while the song played. With the
+      limit of 5 ms the log was sent in 0.5 s: 6 ticks, 2.4 ms at most for each. With one send a
+      tick, as in 0.8.0, it took 35.5 s: 337 ticks, 0.4 ms at most. The song went on evenly both
+      times: its beats stayed within 20 ms of a straight line. Not tried: a client on another machine.
 - [x] **A Push that is unplugged and plugged in again (0.6.0).** Seen on 2026-12-19: Live
       restarted the script when the Push was back, so a new log began, and pads played after
       that were in it. The helper of the old log had the first messages of the returning Push

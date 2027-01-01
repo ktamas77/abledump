@@ -318,6 +318,88 @@ class StreamTest(Case):
         self.assertTrue(log.file.closed)
 
 
+class FakeSocket:
+    """A connection that takes at most `takes` bytes a send and `room` in all, while `cost` seconds go by for each."""
+
+    def __init__(self, clock, takes=1 << 20, room=1 << 30, cost=0.0):
+        self.clock, self.takes, self.room, self.cost = clock, takes, room, cost
+        self.data, self.sends = b"", 0
+
+    def getsockopt(self, *_):
+        return 0
+
+    def send(self, data, _flags):
+        self.clock.now += self.cost
+        data = data[: min(self.takes, self.room)]
+        if not data:
+            raise BlockingIOError
+        self.room -= len(data)
+        self.data += data
+        self.sends += 1
+        return len(data)
+
+    def close(self):
+        pass
+
+
+class SendsInOneTickTest(Case):
+    """A client that connects late in a set gets hours of log: a tick sends as much as it may."""
+
+    def tick(self, sock):
+        """One tick. Returns how many sends it made."""
+        before = sock.sends
+        self.stream.pump()
+        self.assertIs(self.stream.sock, sock)  # the connection is never given up
+        self.assertEqual(self.stream.sent, len(sock.data))
+        return sock.sends - before
+
+    def connect(self, **kwargs):
+        self.set("ready", lambda sock: (False, True))
+        self.stream = self.log("127.0.0.1", 1)
+        self.stream.write({"e": "x", "pad": "".join(map(str, range(150_000)))})  # 0.8 MB, and no two parts alike
+        self.stream.sock = sock = FakeSocket(self.clock, **kwargs)
+        with open(self.stream.path, "rb") as f:
+            self.stream.file.flush()
+            self.whole = f.read()
+        self.assertGreater(len(self.whole), 12 * 65536)
+        return sock
+
+    def finish(self, sock):
+        for _ in range(1000):
+            if self.stream.sent == self.stream.size:
+                break
+            self.tick(sock)
+        self.assertEqual(sock.data, self.whole)
+
+    def test_a_fast_client_gets_it_all_at_once(self):
+        sock = self.connect()
+        self.assertEqual(self.tick(sock), 13)
+        self.assertEqual(sock.data, self.whole)
+        self.assertEqual(self.tick(sock), 0)  # and nothing twice
+
+    def test_a_tick_ends_when_its_time_is_up(self):
+        sock = self.connect(cost=0.002)
+        self.assertEqual([self.tick(sock) for _ in range(4)], [3, 3, 3, 3])  # 2, 4, 6 ms: no more after 5
+        self.finish(sock)
+
+    def test_one_slow_send_is_the_only_one(self):
+        sock = self.connect(cost=0.02)
+        self.assertEqual(self.tick(sock), 1)
+        self.finish(sock)
+
+    def test_a_send_that_took_a_part_ends_the_tick(self):
+        sock = self.connect(takes=1000)
+        self.assertEqual(self.tick(sock), 1)
+        self.finish(sock)
+
+    def test_a_buffer_that_fills_up_ends_the_tick(self):
+        sock = self.connect(room=3 * 65536)
+        self.assertEqual(self.tick(sock), 3)
+        self.assertEqual(self.tick(sock), 0)
+        sock.room = 1 << 30  # the client has read
+        self.finish(sock)
+
+
 class StreamAbove1023Test(StreamTest):
     """All of it again in a Live with so many files open that the socket's number is above 1023."""
 

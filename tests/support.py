@@ -275,6 +275,8 @@ class Clock:
     def time(self):
         return self.now
 
+    perf_counter = time
+
     def strftime(self, fmt):
         return time.strftime(fmt, time.localtime(self.now))
 
